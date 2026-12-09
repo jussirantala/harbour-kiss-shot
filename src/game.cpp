@@ -127,7 +127,7 @@ void Game::newGame(uint32_t seed)
 	}
 	phys.balls[0] = Ball{};
 	phys.balls[0].pos = {kTableW / 2, kTableL * 0.80};
-	setMessage("PLAYER 1 BREAKS");
+	setMessage(names[0] + " BREAKS");
 }
 
 bool Game::canPlaceCue(Vec2 p) const
@@ -156,19 +156,36 @@ Vec2 Game::freeSpotNear(Vec2 wanted, double stepY) const
 	return wanted;
 }
 
+// Leaving the cue ball where it already lies is always fine, even touching another ball
+// (the table's contact distance is below canPlaceCue's margin).
+const char *Game::shotRejection(const Shot &shot) const
+{
+	if (over) return "game over";
+	if (shotActive_) return "shot in progress";
+	if (phys.moving()) return "balls moving";
+	if (shot.placeCue) {
+		if (!ballInHand) return "no ball in hand";
+		const bool stays = phys.balls[0].onTable && (shot.cuePos - phys.balls[0].pos).len2() < 1e-12;
+		if (!stays && !canPlaceCue(shot.cuePos)) return "cue ball cannot go there";
+	} else if (!phys.balls[0].onTable) {
+		return "cue ball off the table";
+	}
+	if (!std::isfinite(shot.angle)) return "angle not finite";
+	if (!std::isfinite(shot.spinX) || !std::isfinite(shot.spinY)) return "spin not finite";
+	return nullptr;
+}
+
 bool Game::takeShot(const Shot &shot)
 {
-	if (over || shotActive_ || phys.moving()) return false;
+	if (shotRejection(shot)) return false;
 	if (shot.placeCue) {
-		if (!ballInHand || !canPlaceCue(shot.cuePos)) return false;
 		phys.balls[0].pos = shot.cuePos;
 		phys.balls[0].onTable = true;
 	}
-	if (!phys.balls[0].onTable || !std::isfinite(shot.angle)) return false;
-	if (!std::isfinite(shot.spinX) || !std::isfinite(shot.spinY)) return false;
 	phys.clearResidualSpin();
 	phys.strike(0, shot.angle, cueSpeedForPower(shot.power), shot.spinX, shot.spinY);
 	shotActive_ = true;
+	shotSteps_ = 0;
 	shooterOnEight_ = onEight(current);
 	firstContact_ = -1;
 	potted_.clear();
@@ -186,16 +203,17 @@ void Game::step(std::vector<PhysicsEvent> &events)
 		if (e.type == EventType::BallBall && firstContact_ < 0 && e.ball == 0) firstContact_ = e.other;
 		if (e.type == EventType::Pocket) potted_.push_back(e.ball);
 	}
-	if (!phys.moving()) {
-		phys.clearResidualSpin();
+	// A shot that is still going after kMaxShotSteps (balls jittering against each other) is
+	// ended as if everything had stopped, so the table is always left at rest.
+	if (!phys.moving() || ++shotSteps_ >= kMaxShotSteps) {
+		phys.settle();
 		resolveShot();
 	}
 }
 
 void Game::finishShot(std::vector<PhysicsEvent> &events)
 {
-	int guard = 0;
-	while (shotActive_ && guard++ < 1200 * 120) step(events);
+	while (shotActive_) step(events);
 }
 
 bool Game::groupCleared(int player) const
@@ -213,10 +231,8 @@ void Game::resolveShot()
 	shotActive_ = false;
 	const int me = current, other = 1 - current;
 	const auto potted = [&](int b) { return std::find(potted_.begin(), potted_.end(), b) != potted_.end(); };
-	char name[16];
-	std::snprintf(name, sizeof name, "PLAYER %d", me + 1);
-	char otherName[16];
-	std::snprintf(otherName, sizeof otherName, "PLAYER %d", other + 1);
+	const std::string &name = names[me];
+	const std::string &otherName = names[other];
 
 	std::string foul;
 	if (potted(0)) foul = "SCRATCH";

@@ -45,6 +45,7 @@ constexpr double kPi = 3.14159265358979323846;
 // same way, so one level has one spelling.
 constexpr const char *kLevelName[3] = {"EASY", "NORMAL", "HARD"};
 constexpr const char *kLevelStart[3] = {"bot-easy", "bot-normal", "bot-hard"};
+constexpr const char *kComputerMatchStart[3] = {"cvc-easy", "cvc-normal", "cvc-hard"};
 
 double nowSeconds()
 {
@@ -108,6 +109,10 @@ enum class BotPhase { Idle, Thinking, Pause, Place, Rotate, Spin, Power };
 // Which screen is up. The menu picks the opponent first; the computer then picks its level.
 enum class Screen { Opponents, Difficulty, Play };
 
+// Who plays: two people, a person against the computer (the computer is player 2), or the
+// computer against itself.
+enum class Mode { TwoPlayers, VsComputer, ComputerVsComputer };
+
 struct PotAnim {
 	double start = -1;
 	Vec2 from, to;
@@ -149,8 +154,8 @@ private:
 	double accum_ = 0;
 	std::string testShot_;
 	double startTime_ = 0;
-	// The computer opponent. botMode_ also decides the label of the second score panel.
-	bool botMode_ = false;
+	// The computer opponent; mode_ also decides the names of the players.
+	Mode mode_ = Mode::TwoPlayers;
 	int botLevel_ = 0;
 	Screen screen_ = Screen::Opponents;
 	std::array<SDL_FRect, 3> menuBtn_{};
@@ -160,6 +165,8 @@ private:
 	// The computer's thinking thread and the shot it animates.
 	std::thread botThread_;
 	std::atomic<bool> botDone_{false};
+	std::atomic<bool> botCancel_{false};  // tells the thinking thread to stop early
+	int botRejects_ = 0;  // takeShot refusals of the computer's shot in a row
 	Shot botResult_;
 	BotPhase botPhase_ = BotPhase::Idle;
 	double botPhaseStart_ = 0;
@@ -174,7 +181,10 @@ private:
 	void syncPlacement();
 	Vec2 cuePos() const;
 	void joinBot();
+	bool isBot(int player) const;
 	bool botTurn() const;
+	bool fire(const Shot &s);
+	void fireBot(const Shot &s);
 	void startBotThinking();
 	void botTick(double now);
 	void setSpinFromTouch(float x, float y);
@@ -277,6 +287,12 @@ void App::newGame()
 {
 	joinBot();
 	botPhase_ = BotPhase::Idle;
+	botRejects_ = 0;
+	switch (mode_) {
+	case Mode::TwoPlayers: game_.names = {"PLAYER 1", "PLAYER 2"}; break;
+	case Mode::VsComputer: game_.names = {"PLAYER 1", "COMPUTER"}; break;
+	case Mode::ComputerVsComputer: game_.names = {"COMPUTER 1", "COMPUTER 2"}; break;
+	}
 	spinX_ = spinY_ = 0;
 	const uint32_t seed = (uint32_t)(nowSeconds() * 1000.0);
 	game_.newGame(seed);
@@ -320,12 +336,18 @@ void App::syncPlacement()
 // Waits for the thinking thread and throws its answer away.
 void App::joinBot()
 {
+	botCancel_.store(true, std::memory_order_relaxed);
 	if (botThread_.joinable()) botThread_.join();
+	botCancel_.store(false, std::memory_order_relaxed);
 	botDone_ = false;
 }
 
-// The computer plays player 2.
-bool App::botTurn() const { return botMode_ && game_.current == 1 && !game_.over; }
+bool App::isBot(int player) const
+{
+	return mode_ == Mode::ComputerVsComputer || (mode_ == Mode::VsComputer && player == 1);
+}
+
+bool App::botTurn() const { return isBot(game_.current) && !game_.over; }
 
 void App::startBotThinking()
 {
@@ -338,7 +360,7 @@ void App::startBotThinking()
 	// The thread works on its own copy of the game, so the UI never shares state with it.
 	botThread_ = std::thread([this, copy = game_, level, seed]() {
 		const double t0 = nowSeconds();
-		botResult_ = chooseShot(copy, level, seed);
+		botResult_ = chooseShot(copy, level, seed, &botCancel_);
 		std::fprintf(stderr, "[kiss-shot] bot shot %s after %.0f ms\n", botResult_.serialize().c_str(),
 		             (nowSeconds() - t0) * 1000.0);
 		botDone_.store(true, std::memory_order_release);
@@ -407,7 +429,7 @@ void App::botTick(double now)
 		power_ = s.power * smooth(t / kPower);
 		if (phaseDone(kPower)) {
 			power_ = s.power;
-			shoot();
+			fireBot(s);
 			power_ = 0;
 			botPhase_ = BotPhase::Idle;
 		}
@@ -475,11 +497,14 @@ void App::menuTap(float x, float y)
 	if (menuBtn_[0].w <= 0) return;
 	if (screen_ == Screen::Opponents) {
 		if (inside(menuBtn_[0], x, y)) {
-			botMode_ = false;
+			mode_ = Mode::TwoPlayers;
 			startGame();
 		} else if (inside(menuBtn_[1], x, y)) {
 			// The level is the next choice on the screen.
-			botMode_ = true;
+			mode_ = Mode::VsComputer;
+			screen_ = Screen::Difficulty;
+		} else if (inside(menuBtn_[2], x, y)) {
+			mode_ = Mode::ComputerVsComputer;
 			screen_ = Screen::Difficulty;
 		}
 		return;
@@ -509,7 +534,7 @@ void App::fingerDown(float x, float y)
 		return;
 	}
 	if (game_.over) {
-		if (now - overSince_ > 1.0) startGame();
+		if (mode_ != Mode::ComputerVsComputer && now - overSince_ > 1.0) startGame();
 		return;
 	}
 	if (game_.shotInProgress() || botTurn()) return;
@@ -606,10 +631,41 @@ void App::shoot()
 		s.placeCue = true;
 		s.cuePos = place_;
 	}
-	if (game_.takeShot(s)) {
-		audio_.play(Sound::Cue, 0.25f + 0.75f * (float)power_);
-		accum_ = 0;
+	fire(s);
+}
+
+bool App::fire(const Shot &s)
+{
+	if (!game_.takeShot(s)) return false;
+	audio_.play(Sound::Cue, 0.25f + 0.75f * (float)s.power);
+	accum_ = 0;
+	return true;
+}
+
+// The computer's shot goes in exactly as chosen (it may keep the cue ball where it lies even
+// with ball in hand). A refusal is logged; the second one in a row settles the table and
+// tries again, so a stuck state cannot make the computer think forever.
+void App::fireBot(const Shot &s)
+{
+	spinX_ = spinY_ = 0;
+	if (fire(s)) {
+		botRejects_ = 0;
+		return;
 	}
+	if (++botRejects_ == 1)
+		std::fprintf(stderr, "[kiss-shot] bot shot rejected: %s (current %d, in hand %d, moving %d)\n",
+		             game_.shotRejection(s), game_.current, game_.ballInHand ? 1 : 0, game_.phys.moving() ? 1 : 0);
+	if (botRejects_ < 2) return;
+	game_.phys.settle();
+	Shot retry = s;
+	if (!fire(retry)) {
+		retry.placeCue = false;
+		if (!fire(retry)) {
+			std::fprintf(stderr, "[kiss-shot] bot shot still rejected after settling: %s\n", game_.shotRejection(s));
+			return;
+		}
+	}
+	botRejects_ = 0;
 }
 
 void App::playEvents(size_t from)
@@ -857,10 +913,7 @@ void App::drawHud()
 		const bool active = game_.current == pl && !game_.over;
 		if (active) p.roundedRect(r.x - 0.4f * u, r.y - 0.4f * u, r.w + 0.8f * u, r.h + 0.8f * u, 2.4f * u, theme_.accent);
 		p.roundedRect(r.x, r.y, r.w, r.h, 2 * u, active ? theme_.panelActive : theme_.panel);
-		char name[16];
-		if (pl == 1 && botMode_) std::snprintf(name, sizeof name, "COMPUTER");
-		else std::snprintf(name, sizeof name, "PLAYER %d", pl + 1);
-		p.text(name, r.x + r.w / 2, r.y + 1.6f * u, 0.62f * u, active ? theme_.text : theme_.textDim, Align::Center);
+		p.text(game_.names[pl], r.x + r.w / 2, r.y + 1.6f * u, 0.62f * u, active ? theme_.text : theme_.textDim, Align::Center);
 
 		const Group g = game_.group[pl];
 		const float iconY = r.y + r.h - 3.4f * u;
@@ -909,17 +962,18 @@ void App::drawMenu()
 	// 1u per font pixel: "KISS SHOT" is 9 glyphs, 54% of the screen wide.
 	p.text("KISS SHOT", cx, 12.0f * u, 1.0f * u, theme_.text, Align::Center);
 
-	const float bw = 64.0f * u, bh = 9.0f * u;
+	const float bw = 78.0f * u, bh = 9.0f * u;
 	const float bx = cx - bw / 2;
 	if (screen_ == Screen::Opponents) {
 		menuBtn_[0] = {bx, 42.0f * u, bw, bh};
 		menuBtn_[1] = {bx, 54.0f * u, bw, bh};
-		menuBtn_[2] = {};
+		menuBtn_[2] = {bx, 66.0f * u, bw, bh};
 		menuButton(menuBtn_[0], "TWO PLAYERS");
 		menuButton(menuBtn_[1], "VS COMPUTER");
+		menuButton(menuBtn_[2], "COMPUTER VS COMPUTER");
 		return;
 	}
-	p.text("VS COMPUTER", cx, 22.0f * u, 0.7f * u, theme_.text, Align::Center);
+	p.text(mode_ == Mode::ComputerVsComputer ? "COMPUTER VS COMPUTER" : "VS COMPUTER", cx, 22.0f * u, (mode_ == Mode::ComputerVsComputer ? 0.55f : 0.7f) * u, theme_.text, Align::Center);
 	for (int i = 0; i < 3; ++i) {
 		menuBtn_[i] = {bx, (42.0f + 12.0f * i) * u, bw, bh};
 		menuButton(menuBtn_[i], kLevelName[i]);
@@ -1059,15 +1113,18 @@ void App::loop()
 {
 	audio_.init();
 	relayout();
-	// KS_AUTOSTART skips the menu: "two", or "bot-easy"/"bot-normal"/"bot-hard".
+	// KS_AUTOSTART skips the menu: "two", "bot-easy"/"bot-normal"/"bot-hard" or
+	// "cvc-easy"/"cvc-normal"/"cvc-hard".
 	if (const char *a = std::getenv("KS_AUTOSTART")) {
 		if (std::strcmp(a, "two") == 0) {
-			botMode_ = false;
+			mode_ = Mode::TwoPlayers;
 			startGame();
 		} else {
 			for (int i = 0; i < 3; ++i) {
-				if (std::strcmp(a, kLevelStart[i]) != 0) continue;
-				botMode_ = true;
+				const bool vs = std::strcmp(a, kLevelStart[i]) == 0;
+				const bool cvc = std::strcmp(a, kComputerMatchStart[i]) == 0;
+				if (!vs && !cvc) continue;
+				mode_ = cvc ? Mode::ComputerVsComputer : Mode::VsComputer;
 				botLevel_ = i;
 				startGame();
 				break;
@@ -1111,6 +1168,9 @@ void App::loop()
 			testShot_.clear();
 		}
 
+		// Computer against computer plays on by itself.
+		if (screen_ == Screen::Play && mode_ == Mode::ComputerVsComputer && game_.over && now - overSince_ > 3.0)
+			startGame();
 		botTick(now);
 		advance(dt);
 		draw(now, dt);

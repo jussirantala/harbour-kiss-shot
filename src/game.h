@@ -8,6 +8,7 @@
 
 #include "physics.h"
 
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -50,6 +51,7 @@ public:
 	bool kitchenOnly = true;  // ball in hand restricted behind the head string
 	bool over = false;
 	int winner = -1;
+	std::array<std::string, 2> names{"PLAYER 1", "PLAYER 2"};  // as shown in messages
 	std::string message;  // summary of the last shot, for the UI
 	int messageSerial = 0;  // increments whenever message changes
 
@@ -59,6 +61,8 @@ public:
 	bool canPlaceCue(Vec2 p) const;
 	// Starts the shot. Returns false (and changes nothing) if the shot isn't allowed now.
 	bool takeShot(const Shot &shot);
+	// Why takeShot would refuse the shot now, or nullptr if it would take it.
+	const char *shotRejection(const Shot &shot) const;
 	// Advances the running shot by one physics step. Collision events go to `events`.
 	// When the balls come to rest, the shot is judged and the turn passes as the rules say.
 	void step(std::vector<PhysicsEvent> &events);
@@ -72,7 +76,9 @@ public:
 	bool importState(const std::string &text);
 
 private:
+	static constexpr int kMaxShotSteps = 1200 * 120;  // two minutes of table time
 	bool shotActive_ = false;
+	int shotSteps_ = 0;
 	bool shooterOnEight_ = false;
 	int firstContact_ = -1;
 	std::vector<int> potted_;

@@ -338,6 +338,14 @@ void Physics::clearResidualSpin()
 	for (Ball &b : balls) b.omega = {};
 }
 
+void Physics::settle()
+{
+	for (Ball &b : balls) {
+		b.vel = {};
+		b.omega = {};
+	}
+}
+
 double Physics::runToRest(std::vector<PhysicsEvent> &events, double maxTime)
 {
 	double t = 0;

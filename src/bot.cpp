@@ -283,7 +283,7 @@ Shot breakShot(const Game &g, int level)
 
 } // namespace
 
-Shot chooseShot(const Game &g, int level, uint32_t seed)
+Shot chooseShot(const Game &g, int level, uint32_t seed, const std::atomic<bool> *cancel)
 {
 	using clock = std::chrono::steady_clock;
 	const auto start = clock::now();
@@ -298,7 +298,7 @@ Shot chooseShot(const Game &g, int level, uint32_t seed)
 		double bestScore = -1e5;
 		int sims = 0;
 		const auto outOfBudget = [&] {
-			return sims >= plan.simCap ||
+			return (cancel && cancel->load(std::memory_order_relaxed)) || sims >= plan.simCap ||
 			       std::chrono::duration<double, std::milli>(clock::now() - start).count() > plan.deadlineMs;
 		};
 		// Offsets to rate, centre first so ties keep the plain ghost-ball aim; the outermost

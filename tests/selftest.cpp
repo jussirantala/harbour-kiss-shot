@@ -508,6 +508,136 @@ static void testBot()
 	CHECK(hard.pots > 0 && easy.pots > 0, "no bot potted a single object ball");
 }
 
+// The computer's turn looped forever on the phone: with ball in hand and the cue ball resting
+// against another ball, the table's contact distance (2R) is below canPlaceCue's margin, so
+// the shot "place the cue ball where it already lies" was refused every time. Leaving the cue
+// ball in place must be accepted, and so must the bot's own answer.
+static void testFrozenCueBall()
+{
+	Game g;
+	g.newGame(1);
+	for (Ball &b : g.phys.balls) b.onTable = false;
+	g.breakShot = false;
+	g.ballInHand = true;
+	g.kitchenOnly = false;
+	g.current = 1;
+	g.group[0] = Group::Solids;
+	g.group[1] = Group::Stripes;  // all stripes gone: the 8 is the target
+	const Vec2 cue{0.635, 2.032};
+	const auto put = [&](int i, Vec2 p) {
+		g.phys.balls[i].onTable = true;
+		g.phys.balls[i].pos = p;
+		g.phys.balls[i].vel = {};
+		g.phys.balls[i].omega = {};
+	};
+	put(0, cue);
+	put(1, cue + Vec2{0.6, -0.8} * (2 * kBallR));
+	put(2, {1.2, 1.9});
+	put(8, {1.23, 1.79});
+	CHECK(!g.canPlaceCue(cue), "setup: the frozen cue ball should fail canPlaceCue");
+
+	Shot stay;
+	stay.placeCue = true;
+	stay.cuePos = cue;
+	stay.angle = -0.4;
+	stay.power = 0.3;
+	CHECK(g.shotRejection(stay) == nullptr, "frozen cue ball left in place was refused: %s", g.shotRejection(stay));
+	Shot elsewhere = stay;
+	elsewhere.cuePos = cue + Vec2{0.001, 0};
+	CHECK(g.shotRejection(elsewhere) != nullptr, "placing the cue ball into contact should still be refused");
+
+	for (int level = 0; level < 3; ++level) {
+		const Shot s = chooseShot(g, level, 5);
+		Game copy = g;
+		CHECK(copy.shotRejection(s) == nullptr, "level %d: bot shot refused (%s)", level, copy.shotRejection(s));
+	}
+	// The shot, as the app now fires it for a person, goes through and ends with the table at rest.
+	std::vector<PhysicsEvent> ev;
+	CHECK(g.takeShot(stay), "takeShot refused the frozen cue ball");
+	g.finishShot(ev);
+	CHECK(!g.shotInProgress() && !g.phys.moving(), "table not at rest after the shot");
+}
+
+// However a shot ends, the table is left at rest and the next shot is allowed, even from
+// balls squeezed against each other and a cushion.
+static void testSettlesAtRest()
+{
+	std::mt19937 rng(77);
+	std::uniform_real_distribution<> U(0, 1);
+	std::vector<PhysicsEvent> ev;
+	int bad = 0;
+	for (int trial = 0; trial < 60 && bad == 0; ++trial) {
+		Game g;
+		g.newGame(rng());
+		g.breakShot = false;
+		g.ballInHand = false;
+		for (int i = 3; i < kBallCount; ++i)
+			if (i != 8) g.phys.balls[i].onTable = false;
+		const Vec2 c{1.0 + 0.2 * U(rng), 0.05 + 0.3 * U(rng)};
+		g.phys.balls[0].pos = c;
+		const double a = U(rng) * 6.28;
+		g.phys.balls[1].pos = c + Vec2{std::cos(a), std::sin(a)} * (2 * kBallR);
+		g.phys.balls[2].pos = {1.2, 1.0};
+		g.phys.balls[8].pos = {1.2, 1.0 + 2 * kBallR};
+		Shot s;
+		s.angle = U(rng) * 6.28;
+		s.power = 0.1 + 0.9 * U(rng);
+		s.spinX = 2 * U(rng) - 1;
+		s.spinY = 0.7 * (2 * U(rng) - 1);
+		if (!g.takeShot(s)) { ++bad; CHECK(false, "trial %d: shot refused", trial); break; }
+		g.finishShot(ev);
+		ev.clear();
+		CHECK(!g.shotInProgress() && !g.phys.moving(), "trial %d: table not at rest", trial);
+		if (g.shotInProgress() || g.phys.moving()) ++bad;
+	}
+	Physics p;
+	p.balls[3].vel = {0.001, 0};
+	p.balls[4].omega.x = 1;
+	CHECK(p.moving(), "setup: should be moving");
+	p.settle();
+	CHECK(!p.moving(), "settle() left a ball moving");
+}
+
+// The messages name the players as the game was told to.
+static void testPlayerNames()
+{
+	Game g;
+	g.newGame(3);
+	CHECK(g.message == "PLAYER 1 BREAKS", "default break message: %s", g.message.c_str());
+	g.names = {"COMPUTER 1", "COMPUTER 2"};
+	g.newGame(3);
+	CHECK(g.message == "COMPUTER 1 BREAKS", "named break message: %s", g.message.c_str());
+	Shot s;
+	s.placeCue = true;
+	s.cuePos = {kTableW / 2, kTableL * 0.8};
+	s.angle = -M_PI / 2;
+	s.power = 0.05;
+	CHECK(g.takeShot(s), "break refused");
+	std::vector<PhysicsEvent> ev;
+	g.finishShot(ev);
+	CHECK(g.message.find("COMPUTER") != std::string::npos && g.message.find("PLAYER") == std::string::npos,
+	      "message does not use the names: %s", g.message.c_str());
+}
+
+// A cancelled search comes back at once, so quitting or NEW GAME never waits for the computer.
+static void testBotCancel()
+{
+	using clock = std::chrono::steady_clock;
+	Game g;
+	g.newGame(9);
+	std::vector<PhysicsEvent> ev;
+	const Shot brk = chooseShot(g, 0, 1);
+	g.takeShot(brk);
+	g.finishShot(ev);
+	std::atomic<bool> cancel{true};
+	const auto t0 = clock::now();
+	const Shot s = chooseShot(g, 2, 1, &cancel);
+	const double ms = std::chrono::duration<double, std::milli>(clock::now() - t0).count();
+	CHECK(ms < 200, "cancelled hard search still took %.0f ms", ms);
+	Game copy = g;
+	CHECK(copy.shotRejection(s) == nullptr, "cancelled search returned a refused shot (%s)", copy.shotRejection(s));
+}
+
 // `ks-selftest quick` skips the slow fuzz and bot-vs-bot runs.
 int main(int argc, char **argv)
 {
@@ -521,6 +651,10 @@ int main(int argc, char **argv)
 	testCushionSpin();
 	testDistances();
 	testDeterminism();
+	testFrozenCueBall();
+	testSettlesAtRest();
+	testPlayerNames();
+	testBotCancel();
 	if (!quick) {
 		testFuzz();
 		testBot();

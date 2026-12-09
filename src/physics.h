@@ -87,6 +87,8 @@ struct Physics {
 	bool moving() const;
 	// Clears the spin left on balls that have stopped (spinning in place), e.g. when a shot ends.
 	void clearResidualSpin();
+	// Brings every ball to a dead stop (velocity and spin).
+	void settle();
 	// Step until everything is at rest or maxTime has passed. Returns the simulated time.
 	double runToRest(std::vector<PhysicsEvent> &events, double maxTime = 60.0);
 };
