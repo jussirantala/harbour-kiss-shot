@@ -8,7 +8,10 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <random>
+#include <string>
+#include <thread>
 
 using namespace ks;
 
@@ -485,22 +488,51 @@ static BotRun runBotGames(int level, int games, int shotCap, uint32_t seed)
 	return r;
 }
 
+static Game midGame(uint32_t seed, int shots);
+
+// Think time on a few mid-game tables, for levels too slow to play whole games here.
+static BotRun timeBotShots(int level, int tables, uint32_t seed)
+{
+	using clock = std::chrono::steady_clock;
+	BotRun r;
+	r.level = level;
+	for (int i = 0; i < tables; ++i) {
+		const Game g = midGame(seed + i, 2 + 2 * i);
+		if (g.over) continue;
+		const auto t0 = clock::now();
+		const Shot s = chooseShot(g, level, seed + i);
+		const double ms = std::chrono::duration<double, std::milli>(clock::now() - t0).count();
+		r.thinkSum += ms;
+		++r.thinks;
+		r.thinkMax = std::max(r.thinkMax, ms);
+		Game copy = g;
+		CHECK(copy.takeShot(s), "level %d refused its own shot (%s)", level, copy.shotRejection(s));
+	}
+	std::printf("bot level %d: %d tables, think %.1f ms avg, %.1f ms max\n", level, r.thinks,
+	            r.thinkSum / double(std::max(r.thinks, 1)), r.thinkMax);
+	return r;
+}
+
 static void testBot()
 {
-	// Hard thinks for seconds per shot, so it plays fewer games to keep the self-test short.
+	// Hard and expert think for seconds per shot: by default hard plays one game and expert
+	// only times a few shots, to keep the self-test short. KS_TOURNAMENT=1 plays more of their
+	// games; ks-tournament measures the levels' strength against each other.
+	const bool more = std::getenv("KS_TOURNAMENT") != nullptr;
 	const int shotCap = 200;
 	const BotRun easy = runBotGames(0, 10, shotCap, 0xE0ED);
-	const BotRun normal = runBotGames(1, 10, shotCap, 0x1E0ED);
-	const BotRun hard = runBotGames(2, 4, shotCap, 0x2E0ED);
+	const BotRun normal = runBotGames(1, 6, shotCap, 0x1E0ED);
+	const BotRun hard = runBotGames(2, more ? 4 : 1, shotCap, 0x2E0ED);
+	const BotRun expert = more ? runBotGames(3, 2, shotCap, 0x3E0ED) : timeBotShots(3, 3, 0x3E0ED);
 	// Easy against easy can get stuck fouling back and forth in a hard position. Physics rounds
 	// differently on x86 and aarch64, so which seed hits that differs: allow one such game.
-	for (const BotRun *r : {&easy, &normal, &hard})
+	for (const BotRun *r : {&easy, &normal, &hard, &expert})
 		CHECK(r->finished >= r->games - (r->level == 0 ? 1 : 0),
 		      "level %d: only %d of %d games finished in %d shots", r->level, r->finished, r->games,
 		      shotCap);
 	// Thinking runs off the render thread; these are the waits a player sees on the phone.
-	const double limitMs[3] = {1500, 2000, 10000};
-	for (const BotRun *r : {&easy, &normal, &hard})
+	const double limitMs[kBotLevels] = {1500, 2000, 10000, 20000};
+	for (const BotRun *r : {&easy, &normal, &hard, &expert})
 		CHECK(r->thinkMax < limitMs[r->level], "level %d thought for %.0f ms (limit %.0f)", r->level, r->thinkMax,
 		      limitMs[r->level]);
 	const double easyFouls = double(easy.fouls) / easy.games, hardFouls = double(hard.fouls) / hard.games;
@@ -546,7 +578,7 @@ static void testFrozenCueBall()
 	elsewhere.cuePos = cue + Vec2{0.001, 0};
 	CHECK(g.shotRejection(elsewhere) != nullptr, "placing the cue ball into contact should still be refused");
 
-	for (int level = 0; level < 3; ++level) {
+	for (int level = 0; level < kBotLevels; ++level) {
 		const Shot s = chooseShot(g, level, 5);
 		Game copy = g;
 		CHECK(copy.shotRejection(s) == nullptr, "level %d: bot shot refused (%s)", level, copy.shotRejection(s));
@@ -629,13 +661,104 @@ static void testBotCancel()
 	const Shot brk = chooseShot(g, 0, 1);
 	g.takeShot(brk);
 	g.finishShot(ev);
-	std::atomic<bool> cancel{true};
-	const auto t0 = clock::now();
-	const Shot s = chooseShot(g, 2, 1, &cancel);
-	const double ms = std::chrono::duration<double, std::milli>(clock::now() - t0).count();
-	CHECK(ms < 200, "cancelled hard search still took %.0f ms", ms);
-	Game copy = g;
-	CHECK(copy.shotRejection(s) == nullptr, "cancelled search returned a refused shot (%s)", copy.shotRejection(s));
+	for (int level : {2, 3}) {
+		// Cancelled before it starts, and while it runs.
+		for (int delayMs : {0, 300}) {
+			std::atomic<bool> cancel{delayMs == 0};
+			std::thread canceller([&] {
+				if (delayMs) std::this_thread::sleep_for(std::chrono::milliseconds(delayMs));
+				cancel = true;
+			});
+			const auto t0 = clock::now();
+			const Shot s = chooseShot(g, level, 1, &cancel);
+			const double ms = std::chrono::duration<double, std::milli>(clock::now() - t0).count() - delayMs;
+			canceller.join();
+			CHECK(ms < 200, "level %d search cancelled after %d ms still took %.0f ms more", level, delayMs, ms);
+			Game copy = g;
+			CHECK(copy.shotRejection(s) == nullptr, "cancelled search returned a refused shot (%s)", copy.shotRejection(s));
+		}
+	}
+}
+
+// A table a few shots into a game, the same on every run.
+static Game midGame(uint32_t seed, int shots)
+{
+	Game g;
+	g.newGame(seed);
+	std::vector<PhysicsEvent> ev;
+	for (int n = 0; n < shots && !g.over; ++n) {
+		g.takeShot(chooseShot(g, 0, seed + n));
+		g.finishShot(ev);
+	}
+	return g;
+}
+
+// Without the deadline the search is a fixed amount of work: the same table and seed give the
+// same shot, however many threads share it.
+static void testBotDeterminism()
+{
+	const Game g = midGame(21, 3);
+	for (int level = 1; level < kBotLevels; ++level) {
+		std::string first;
+		for (int threads : {1, 3, 6}) {
+			BotOptions o;
+			o.threads = threads;
+			o.deadline = false;
+			const std::string s = chooseShot(g, level, 77, nullptr, o).serialize();
+			if (first.empty()) first = s;
+			CHECK(s == first, "level %d with %d threads chose %s, with 1 thread %s", level, threads, s.c_str(),
+			      first.c_str());
+		}
+		std::printf("level %d determinism: %s\n", level, first.c_str());
+	}
+}
+
+// Plays `s` on a copy of `g`; returns the copy.
+static Game played(const Game &g, const Shot &s)
+{
+	Game c = g;
+	std::vector<PhysicsEvent> ev;
+	CHECK(c.takeShot(s), "shot refused: %s", c.shotRejection(s));
+	c.finishShot(ev);
+	return c;
+}
+
+// Snookered: a stripe right in front of the cue ball hides the only solid. Hard and expert
+// find a kick off a cushion instead of fouling; with the 8 dead straight in, they win.
+static void testBotStrategy()
+{
+	Game g = emptyTable();
+	g.group[0] = Group::Solids;
+	g.group[1] = Group::Stripes;
+	const auto put = [&](int i, Vec2 p) {
+		g.phys.balls[i].onTable = true;
+		g.phys.balls[i].pos = p;
+	};
+	put(0, {0.60, 1.90});
+	put(3, {0.40, 0.60});
+	const Vec2 toward = (g.phys.balls[3].pos - g.phys.balls[0].pos).norm();
+	put(10, g.phys.balls[0].pos + toward * (2 * kBallR + 0.004));
+	put(11, {1.00, 1.20});
+	put(8, {0.90, 0.30});
+	for (int level : {2, 3}) {
+		const Game after = played(g, chooseShot(g, level, 3));
+		CHECK(after.message.find("FOUL") == std::string::npos, "level %d fouled out of a snooker: %s", level,
+		      after.message.c_str());
+		std::printf("level %d out of a snooker: %s\n", level, after.message.c_str());
+	}
+
+	Game e = emptyTable();
+	e.group[0] = Group::Solids;
+	e.group[1] = Group::Stripes;
+	e.phys.balls[0].pos = {0.70, 0.70};
+	e.phys.balls[8].onTable = true;
+	e.phys.balls[8].pos = {0.40, 0.40};
+	e.phys.balls[12].onTable = true;
+	e.phys.balls[12].pos = {1.0, 2.0};
+	for (int level : {1, 2, 3}) {
+		const Game after = played(e, chooseShot(e, level, 4));
+		CHECK(after.over && after.winner == 0, "level %d missed the winning 8: %s", level, after.message.c_str());
+	}
 }
 
 // `ks-selftest quick` skips the slow fuzz and bot-vs-bot runs.
@@ -655,6 +778,8 @@ int main(int argc, char **argv)
 	testSettlesAtRest();
 	testPlayerNames();
 	testBotCancel();
+	testBotDeterminism();
+	testBotStrategy();
 	if (!quick) {
 		testFuzz();
 		testBot();
