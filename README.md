@@ -4,6 +4,8 @@
 in code, the sound effects are recordings of real billiard balls, and the physics (with spin) is
 our own. The table is a 7-ft bar table (1.98 × 0.99 m) with 57 mm balls.
 
+<p><img src="screenshots/menu.png" width="240" alt="Start menu"> <img src="screenshots/game.png" width="240" alt="A game against the computer"> <img src="screenshots/spin.png" width="240" alt="Aiming with spin set"></p>
+
 - Two players on one phone
 - Play against the computer (easy, normal, hard, expert)
 - Watch the computer play itself
