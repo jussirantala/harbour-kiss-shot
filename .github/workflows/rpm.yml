@@ -1,0 +1,81 @@
+name: rpm
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsdl2-dev cmake ninja-build
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DKS_SELFTEST=ON
+      - name: Build
+        run: cmake --build build
+      - name: Run selftest (slow, ~1.5 min on a phone)
+        run: ./build/ks-selftest
+
+  rpm:
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [aarch64, armv7hl, i486]
+    env:
+      SFOS_RELEASE: 5.2.0.15
+    steps:
+      - uses: actions/checkout@v4
+      # Runs `mb2 -t SailfishOS-<release>-<arch> build` inside
+      # coderus/sailfishos-platform-sdk-<arch>:<release> (branch sfos5 is for releases >= 5.0.0).
+      - name: Build RPM in Sailfish OS SDK
+        uses: CODeRUS/github-sfos-build@sfos5
+        with:
+          release: ${{ env.SFOS_RELEASE }}
+          arch: ${{ matrix.arch }}
+          suffix: -${{ matrix.arch }}
+      - name: List RPMs
+        run: ls -l RPMS/*.rpm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rpm-${{ matrix.arch }}
+          path: RPMS/*.rpm
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: rpm
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check tag matches spec Version
+        run: |
+          spec_version=$(awk '/^Version:/ {print $2; exit}' rpm/harbour-kiss-shot.spec)
+          tag_version="${GITHUB_REF_NAME#v}"
+          if [ "$tag_version" != "$spec_version" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match spec Version $spec_version" >&2
+            exit 1
+          fi
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: rpm-*
+          merge-multiple: true
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ls -l dist
+          gh release create "$GITHUB_REF_NAME" dist/*.rpm --title "$GITHUB_REF_NAME" --generate-notes
