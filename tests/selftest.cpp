@@ -106,6 +106,18 @@ static void testRoundTrips()
 	          std::fabs(p.cuePos.y - 2.0) < 1e-6,
 	      "shot round trip differs: %s", p.serialize().c_str());
 	CHECK(!Shot::parse("SHOT 1 nan 0 0 0", p), "nan accepted");
+
+	s.spinX = -0.3;
+	s.spinY = 0.7;
+	CHECK(Shot::parse(s.serialize(), p) && std::fabs(p.spinX + 0.3) < 1e-6 && std::fabs(p.spinY - 0.7) < 1e-6,
+	      "spin round trip differs: %s", p.serialize().c_str());
+	// The older five-field form is a centre hit.
+	CHECK(Shot::parse("SHOT 0 0 0 -1.5708 1", p) && p.spinX == 0 && p.spinY == 0 && std::fabs(p.power - 1) < 1e-9,
+	      "old shot form not accepted as a centre hit");
+	CHECK(!Shot::parse("SHOT 0 0 0 -1.5708 1 0.5", p), "half a spin accepted");
+	CHECK(!Shot::parse("SHOT 0 0 0 -1.5708 1 0.5 inf", p), "infinite spin accepted");
+	CHECK(Shot::parse("SHOT 0 0 0 0 1 3 4", p) && std::fabs(p.spinX - 0.6) < 1e-9 && std::fabs(p.spinY - 0.8) < 1e-9,
+	      "spin radius not clamped: %s", p.serialize().c_str());
 }
 
 // Only the cue ball and the listed balls on the table; it's player 0's turn in open play.
@@ -171,6 +183,205 @@ static void testPotAndTurn()
 	std::printf("early 8: %s\n", e.message.c_str());
 }
 
+// A table with only the listed balls, all at rest; tests set velocities and spins directly.
+static Physics bareTable()
+{
+	Physics p;
+	for (Ball &b : p.balls) b.onTable = false;
+	return p;
+}
+
+static double angleDeg(Vec2 a, Vec2 b)
+{
+	return std::acos(std::clamp(a.norm().dot(b.norm()), -1.0, 1.0)) * 180.0 / M_PI;
+}
+
+static void setRolling(Ball &b, Vec2 vel)
+{
+	b.vel = vel;
+	b.omega = {vel.y / kBallR, -vel.x / kBallR, 0};
+}
+
+// Steps until ball `i` has a ball-ball event; returns false if it never comes.
+static bool stepToContact(Physics &p, int i, std::vector<PhysicsEvent> &ev, double maxTime = 5)
+{
+	for (double t = 0; t < maxTime; t += Physics::kStep) {
+		const size_t from = ev.size();
+		p.step(ev);
+		for (size_t k = from; k < ev.size(); ++k)
+			if (ev[k].type == EventType::BallBall && (ev[k].ball == i || ev[k].other == i)) return true;
+	}
+	return false;
+}
+
+// Steps until ball `i` rolls (or rests); returns the time taken.
+static double stepToRolling(Physics &p, int i, std::vector<PhysicsEvent> &ev, double maxTime = 5)
+{
+	double t = 0;
+	while (clothSlip(p.balls[i]).len() > 1e-6 && t < maxTime) {
+		p.step(ev);
+		t += Physics::kStep;
+	}
+	return t;
+}
+
+// A centre hit slides with no spin, and cloth friction turns it into natural roll at 5/7 of
+// the cue speed after t = 2 v0 / (7 mu g). (Full power, 7 m/s, would slide about 6 m, more than
+// the table is long.)
+static void testNaturalRoll()
+{
+	for (double v0 : {0.87, 2.0, 3.0}) {
+		Physics p = bareTable();
+		p.balls[0].onTable = true;
+		p.balls[0].pos = {kTableW / 2, kTableL - 0.1};
+		p.strike(0, -M_PI / 2, v0, 0, 0);
+		CHECK(p.balls[0].omega.len() < 1e-9, "centre hit put spin on the ball");
+		std::vector<PhysicsEvent> ev;
+		const Vec2 start = p.balls[0].pos;
+		const double t = stepToRolling(p, 0, ev);
+		const double ratio = p.balls[0].vel.len() / v0;
+		std::printf("natural roll from %.2f m/s: %.3f of the speed after %.3f s and %.2f m (theory 0.714, %.3f s)\n",
+		            v0, ratio, t, (p.balls[0].pos - start).len(), 2 * v0 / (7 * 0.2 * 9.81));
+		CHECK(std::fabs(ratio - 5.0 / 7.0) < 0.03 * 5.0 / 7.0, "natural roll at %.3f of the cue speed", ratio);
+	}
+	// Tip at 2/5 R above centre is natural roll straight away; the scale is kMaxTipOffset.
+	Physics p = bareTable();
+	p.balls[0].onTable = true;
+	p.balls[0].pos = {kTableW / 2, kTableL - 0.1};
+	p.strike(0, -M_PI / 2, 2.0, 0, 0.4 / kMaxTipOffset);
+	CHECK(clothSlip(p.balls[0]).len() < 1e-9, "a 2/5 R tip offset does not roll: slip %.4f",
+	      clothSlip(p.balls[0]).len());
+}
+
+// Straight in on an object ball from 15 cm: a centre hit is still sliding and stops dead,
+// follow runs on through, draw comes back.
+static void testStunFollowDraw()
+{
+	const char *names[3] = {"stun", "follow", "draw"};
+	const double spins[3] = {0, 0.8, -0.8};
+	for (int k = 0; k < 3; ++k) {
+		Physics p = bareTable();
+		p.balls[0].onTable = p.balls[1].onTable = true;
+		p.balls[0].pos = {kTableW / 2, 2.2};
+		p.balls[1].pos = {kTableW / 2, 2.2 - 0.15 - 2 * kBallR};
+		p.strike(0, -M_PI / 2, 2.0, 0, spins[k]);
+		std::vector<PhysicsEvent> ev;
+		Ball before = p.balls[0];
+		bool hit = false;
+		for (double t = 0; t < 1 && !hit; t += Physics::kStep) {
+			before = p.balls[0];
+			const size_t from = ev.size();
+			p.step(ev);
+			for (size_t e = from; e < ev.size(); ++e) hit |= ev[e].type == EventType::BallBall;
+		}
+		CHECK(hit, "%s: cue ball never reached the object ball", names[k]);
+		const double vIn = before.vel.len(), vOut = p.balls[0].vel.len();
+		const Vec2 at = p.balls[0].pos;
+		for (double t = 0; t < 1.0; t += Physics::kStep) p.step(ev);
+		const double forward = at.y - p.balls[0].pos.y;  // the shot runs toward -y
+		std::printf("%s: cue ball %.2f m/s in, %.3f m/s out (%.1f%%), slip at impact %.2f m/s, "
+		            "then %+.3f m along the shot; object ball %.2f m/s\n",
+		            names[k], vIn, vOut, 100 * vOut / vIn, clothSlip(before).len(), forward, p.balls[1].vel.len());
+		if (k == 0) {
+			CHECK(vOut < 0.05 * vIn, "stun: cue ball kept %.1f%% of its speed", 100 * vOut / vIn);
+			CHECK(std::fabs(forward) < 0.10, "stun: cue ball moved %.3f m after impact", forward);
+		}
+		if (k == 1) CHECK(forward > 0.15, "follow: cue ball only went %.3f m forward", forward);
+		if (k == 2) CHECK(forward < -0.15, "draw: cue ball only came %.3f m back", -forward);
+	}
+}
+
+// A 30 degree cut. A sliding (stun) cue ball leaves along the tangent line, 60 degrees off its
+// path (a little less: restitution 0.94 leaves it 3% of its normal speed, and the throw
+// friction takes some of its tangential speed); a rolling one curves to about 34 degrees (the 30 degree rule: tan = sin cos / (sin^2 + 2/5)).
+// Friction between the balls throws the object ball a few degrees off the line of centres.
+static void testCut()
+{
+	const double cut = 30 * M_PI / 180;
+	for (int rolling = 0; rolling < 2; ++rolling) {
+		for (double speed : {0.5, 2.0}) {
+			Physics p = bareTable();
+			p.balls[0].onTable = p.balls[1].onTable = true;
+			p.balls[1].pos = {kTableW / 2, 1.2};
+			// Moving along -y, offset sideways by 2R sin(cut) so the line of centres is 30 degrees off.
+			p.balls[0].pos = {kTableW / 2 - 2 * kBallR * std::sin(cut), 1.2 + 2 * kBallR * std::cos(cut) + 0.002};
+			const Vec2 dir{0, -1};
+			if (rolling) setRolling(p.balls[0], dir * speed);
+			else p.balls[0].vel = dir * speed;
+			std::vector<PhysicsEvent> ev;
+			const bool hit = stepToContact(p, 0, ev);
+			CHECK(hit, "cut: no contact");
+			const Vec2 line = (p.balls[1].pos - p.balls[0].pos).norm();
+			const Vec2 cueOut = p.balls[0].vel;
+			const double throwDeg = angleDeg(p.balls[1].vel, line);
+			stepToRolling(p, 0, ev);
+			const Vec2 cueFinal = p.balls[0].vel;
+			std::printf("cut 30 %s %.1f m/s: cue leaves %.1f deg off its path, rolls on at %.1f deg; "
+			            "object thrown %.2f deg\n",
+			            rolling ? "rolling" : "sliding", speed, angleDeg(cueOut, dir), angleDeg(cueFinal, dir), throwDeg);
+			if (!rolling) CHECK(std::fabs(angleDeg(cueOut, dir) - 60) < 5, "sliding cut: cue ball not on the tangent line");
+			if (rolling) {
+				const double a = angleDeg(cueFinal, dir);
+				CHECK(a > 28 && a < 40, "rolling cut: cue ball deflected %.1f deg", a);
+			}
+			if (rolling && speed < 1) CHECK(throwDeg > 1 && throwDeg < 4, "slow rolling cut: throw %.2f deg", throwDeg);
+		}
+	}
+}
+
+// Straight into the top cushion: right english comes back to the shooter's right (+x when
+// shooting up the screen), left english to the left. At an angle, running english (same side
+// as the ball travels) widens the rebound and check english narrows it.
+static void testCushionSpin()
+{
+	const auto rebound = [](double angle, double spinX) {
+		Physics p = bareTable();
+		p.balls[0].onTable = true;
+		p.balls[0].pos = {kTableW / 2, 0.5};
+		p.strike(0, angle, 1.5, spinX, 0);
+		std::vector<PhysicsEvent> ev;
+		for (double t = 0; t < 3; t += Physics::kStep) {
+			const size_t from = ev.size();
+			p.step(ev);
+			if (ev.size() > from && ev.back().type == EventType::Cushion) break;
+		}
+		stepToRolling(p, 0, ev);
+		return p.balls[0].vel;
+	};
+	const Vec2 centre = rebound(-M_PI / 2, 0), right = rebound(-M_PI / 2, 0.8), left = rebound(-M_PI / 2, -0.8);
+	std::printf("straight into the cushion: rebound x speed centre %+.3f, right english %+.3f, left %+.3f m/s\n",
+	            centre.x, right.x, left.x);
+	CHECK(std::fabs(centre.x) < 1e-6, "centre ball came off the cushion sideways");
+	CHECK(right.x > 0.05 && left.x < -0.05, "sidespin did not steer the rebound");
+
+	const double in = -M_PI / 2 + 30 * M_PI / 180;  // up and to the right, 30 degrees off the normal
+	const auto outDeg = [](Vec2 v) { return std::atan2(std::fabs(v.x), std::fabs(v.y)) * 180 / M_PI; };
+	const double plain = outDeg(rebound(in, 0)), running = outDeg(rebound(in, 0.8)), check = outDeg(rebound(in, -0.8));
+	std::printf("30 deg into the cushion: rebound %.1f deg off the normal plain, %.1f running, %.1f check\n", plain,
+	            running, check);
+	CHECK(running > plain + 3 && check < plain - 3, "running/check english did not change the rebound angle");
+}
+
+// The same shot from the same table must end in exactly the same place.
+static void testDeterminism()
+{
+	std::string out[2];
+	for (std::string &o : out) {
+		Game g;
+		g.newGame(99);
+		Shot s;
+		s.angle = -M_PI / 2 + 0.01;
+		s.power = 1.0;
+		s.spinX = 0.4;
+		s.spinY = -0.5;
+		g.takeShot(s);
+		std::vector<PhysicsEvent> ev;
+		g.finishShot(ev);
+		o = g.exportState();
+	}
+	CHECK(out[0] == out[1], "same shot, different result:\n%s\n%s", out[0].c_str(), out[1].c_str());
+}
+
 static void testDistances()
 {
 	for (double p : {0.1, 0.25, 0.5, 0.75, 1.0}) {
@@ -181,14 +392,17 @@ static void testDistances()
 		s.power = p;
 		g.takeShot(s);
 		std::vector<PhysicsEvent> ev;
-		double t = 0;
+		double t = 0, path = 0;
 		while (g.shotInProgress() && t < 120) {
+			const Vec2 was = g.phys.balls[0].pos;
 			g.step(ev);
+			path += (g.phys.balls[0].pos - was).len();
 			t += Physics::kStep;
 		}
 		int cushions = 0;
 		for (auto &e : ev) cushions += e.type == EventType::Cushion;
-		std::printf("power %.2f: speed %.2f m/s, %.1f s to rest, %d cushion hits\n", p, cueSpeedForPower(p), t, cushions);
+		std::printf("power %.2f: speed %.2f m/s, %.1f s to rest, %.2f m travelled, %d cushion hits\n", p,
+		            cueSpeedForPower(p), t, path, cushions);
 	}
 }
 
@@ -290,14 +504,23 @@ static void testBot()
 	CHECK(hard.pots > 0 && easy.pots > 0, "no bot potted a single object ball");
 }
 
-int main()
+// `ks-selftest quick` skips the slow fuzz and bot-vs-bot runs.
+int main(int argc, char **argv)
 {
+	const bool quick = argc > 1 && std::string(argv[1]) == "quick";
 	testBreak();
 	testRoundTrips();
 	testPotAndTurn();
+	testNaturalRoll();
+	testStunFollowDraw();
+	testCut();
+	testCushionSpin();
 	testDistances();
-	testFuzz();
-	testBot();
+	testDeterminism();
+	if (!quick) {
+		testFuzz();
+		testBot();
+	}
 	std::printf(failures ? "%d FAILURES\n" : "all checks passed\n", failures);
 	return failures ? 1 : 0;
 }

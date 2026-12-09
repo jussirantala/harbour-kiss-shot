@@ -33,9 +33,9 @@ double cueSpeedForPower(double power)
 
 std::string Shot::serialize() const
 {
-	char buf[160];
-	std::snprintf(buf, sizeof buf, "SHOT %d %.6f %.6f %.6f %.6f", placeCue ? 1 : 0, cuePos.x, cuePos.y,
-	              angle, power);
+	char buf[200];
+	std::snprintf(buf, sizeof buf, "SHOT %d %.6f %.6f %.6f %.6f %.6f %.6f", placeCue ? 1 : 0, cuePos.x, cuePos.y,
+	              angle, power, spinX, spinY);
 	return buf;
 }
 
@@ -46,11 +46,23 @@ bool Shot::parse(const std::string &text, Shot &out)
 	int place = 0;
 	Shot s;
 	if (!(in >> tag >> place >> s.cuePos.x >> s.cuePos.y >> s.angle >> s.power) || tag != "SHOT") return false;
+	// The spin fields are optional (older senders omit both), but one without the other is not a shot.
+	if (in >> s.spinX) {
+		if (!(in >> s.spinY)) return false;
+	} else {
+		if (!in.eof()) return false;
+		s.spinX = s.spinY = 0;
+	}
 	if (!std::isfinite(s.angle) || !std::isfinite(s.power) || !std::isfinite(s.cuePos.x) ||
-	    !std::isfinite(s.cuePos.y))
+	    !std::isfinite(s.cuePos.y) || !std::isfinite(s.spinX) || !std::isfinite(s.spinY))
 		return false;
 	s.placeCue = place != 0;
 	s.power = std::clamp(s.power, 0.0, 1.0);
+	const double spin = std::sqrt(s.spinX * s.spinX + s.spinY * s.spinY);
+	if (spin > 1) {
+		s.spinX /= spin;
+		s.spinY /= spin;
+	}
 	out = s;
 	return true;
 }
@@ -113,7 +125,8 @@ void Game::newGame(uint32_t seed)
 			b.onTable = true;
 		}
 	}
-	phys.balls[0] = {{kTableW / 2, kTableL * 0.80}, {}, true};
+	phys.balls[0] = Ball{};
+	phys.balls[0].pos = {kTableW / 2, kTableL * 0.80};
 	setMessage("PLAYER 1 BREAKS");
 }
 
@@ -152,8 +165,9 @@ bool Game::takeShot(const Shot &shot)
 		phys.balls[0].onTable = true;
 	}
 	if (!phys.balls[0].onTable || !std::isfinite(shot.angle)) return false;
-	const double speed = cueSpeedForPower(shot.power);
-	phys.balls[0].vel = {std::cos(shot.angle) * speed, std::sin(shot.angle) * speed};
+	if (!std::isfinite(shot.spinX) || !std::isfinite(shot.spinY)) return false;
+	phys.clearResidualSpin();
+	phys.strike(0, shot.angle, cueSpeedForPower(shot.power), shot.spinX, shot.spinY);
 	shotActive_ = true;
 	shooterOnEight_ = onEight(current);
 	firstContact_ = -1;
@@ -172,7 +186,10 @@ void Game::step(std::vector<PhysicsEvent> &events)
 		if (e.type == EventType::BallBall && firstContact_ < 0 && e.ball == 0) firstContact_ = e.other;
 		if (e.type == EventType::Pocket) potted_.push_back(e.ball);
 	}
-	if (!phys.moving()) resolveShot();
+	if (!phys.moving()) {
+		phys.clearResidualSpin();
+		resolveShot();
+	}
 }
 
 void Game::finishShot(std::vector<PhysicsEvent> &events)
