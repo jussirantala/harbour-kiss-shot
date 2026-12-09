@@ -37,10 +37,38 @@ installed on the phone.
 - **Launch:** start through `invoker --type=generic` like other Sailfish apps, with no sailjail
   sandbox (`Sandboxing=Disabled`), which means no permission prompt.
 
-## Online multiplayer (second step, after the first version)
+## Game modes, in build order
 
-The first version is two players on one phone. Online play comes later, but the game is
-designed for it from the start:
+| Step | Mode |
+|---|---|
+| 1 | **Two players on one phone** (the first version) |
+| 2 | **Single player against a bot** |
+| 3 | **Online multiplayer** against another phone, via the relay server |
+
+Each step builds on the previous one: step 1 already routes every shot through `Shot`
+messages, so the bot (step 2) and the network (step 3) are just new sources of shots.
+
+### Step 2: bot (computer opponent)
+
+- **Own code, no library.** The bot is just another source of `Shot` messages, so the game
+  treats it exactly like a human or an online player.
+- **Candidate shots:** for each legal target ball and each pocket, compute the ghost-ball aim
+  point, reject shots whose paths (cue ball → ghost ball, object ball → pocket) are blocked,
+  and score the rest by cut angle, distances and pocket angle.
+- **Verify by simulation:** run the best candidates through the real physics engine headless
+  (fast, no rendering) with a few power levels, and keep the shot that pots the ball without a
+  foul and leaves the cue ball best placed. If nothing pots, play a safe shot (hit a legal ball,
+  leave the cue ball far from the opponent's easy shots).
+- **Difficulty levels (easy / medium / hard):** random error added to aim and power, and how
+  many candidates it simulates. Easy misses often and ignores position; hard plays position.
+- **Ball in hand:** try a set of placements and pick the one with the best shot.
+- **Thinking runs off the render thread** (a worker thread, results through the message
+  queue), with a short "thinking" pause and the cue visibly lining up before the shot, so the UI
+  stays smooth and the player can see what the bot does.
+
+## Step 3: online multiplayer
+
+Online play comes last, but the game is designed for it from the start:
 
 - **Shots and game state are serialisable messages.** The game logic only acts on a `Shot`
   (optional cue-ball placement, aim angle, power) and can export/import the full table state
