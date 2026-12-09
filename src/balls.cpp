@@ -131,24 +131,22 @@ void BallSprites::resetOrientation(uint32_t seed)
 	}
 }
 
-void BallSprites::update(const Physics &phys)
+void BallSprites::update(const Physics &phys, double dt)
 {
 	for (int i = 0; i < kBallCount; ++i) {
 		const Ball &b = phys.balls[i];
 		if (!known_[i]) {
-			lastPos_[i] = b.pos;
 			known_[i] = true;
 			dirty_[i] = true;
 			continue;
 		}
-		const Vec2 d = b.pos - lastPos_[i];
-		lastPos_[i] = b.pos;
-		const double dist = d.len();
-		// Big jumps are respots or placements, not rolling.
-		if (!b.onTable || dist < 1e-7 || dist > 0.3) continue;
-		// Rolling: the top of the ball moves along the direction of travel.
-		const V3 axis{-d.y / dist, d.x / dist, 0};
-		orient_[i] = mul(rotation(axis, dist / kBallR), orient_[i]);
+		if (!b.onTable) continue;
+		// The ball turns with its own angular velocity. Physics spin frame: rolling gives
+		// omega = (v.y, -v.x, 0) / R, so the sprite axis is (-omega.x, -omega.y, omega.z).
+		const double w = std::sqrt(b.omega.x * b.omega.x + b.omega.y * b.omega.y + b.omega.z * b.omega.z);
+		if (w < 1e-6) continue;
+		const V3 axis{-b.omega.x / w, -b.omega.y / w, b.omega.z / w};
+		orient_[i] = mul(rotation(axis, w * dt), orient_[i]);
 		orthonormalize(orient_[i]);
 		dirty_[i] = true;
 	}

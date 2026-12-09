@@ -30,8 +30,8 @@ public:
 
 	// Faces every number towards the viewer, with a random turn (after a new rack).
 	void resetOrientation(uint32_t seed);
-	// Rolls each ball by how far it moved since the last call, and re-shades moved balls.
-	void update(const Physics &phys);
+	// Turns each ball by its angular velocity over `dt` seconds, and re-shades turned balls.
+	void update(const Physics &phys, double dt);
 	SDL_Texture *texture(int ball) const { return tex_[ball]; }
 
 	// A larger static sprite (number facing up), for the score panel.
@@ -43,7 +43,6 @@ private:
 	int radius_ = 0, size_ = 0;
 	std::array<SDL_Texture *, kBallCount> tex_{};
 	std::array<Mat3, kBallCount> orient_{};
-	std::array<Vec2, kBallCount> lastPos_{};
 	std::array<bool, kBallCount> dirty_{};
 	std::array<bool, kBallCount> known_{};
 	int iconRadius_ = 0;

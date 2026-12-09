@@ -100,7 +100,7 @@ Layout computeLayout(int w, int h)
 	return L;
 }
 
-enum class Drag { None, Aim, Power, Place };
+enum class Drag { None, Aim, Power, Place, Spin };
 
 // The computer's turn, step by step. Thinking runs on another thread; the rest is animation.
 enum class BotPhase { Idle, Thinking, Pause, Place, Rotate, Spin, Power };
@@ -156,6 +156,7 @@ private:
 	std::array<SDL_FRect, 3> menuBtn_{};
 	// The cue tip offset the human sets in the spin control (same meaning as Shot::spinX/Y).
 	double spinX_ = 0, spinY_ = 0;
+	double lastSpinTap_ = -100;
 	// The computer's thinking thread and the shot it animates.
 	std::thread botThread_;
 	std::atomic<bool> botDone_{false};
@@ -176,6 +177,7 @@ private:
 	bool botTurn() const;
 	void startBotThinking();
 	void botTick(double now);
+	void setSpinFromTouch(float x, float y);
 	void toMenu();
 	void startGame();
 	void menuTap(float x, float y);
@@ -188,7 +190,7 @@ private:
 	void advance(double dt);
 	void playEvents(size_t from);
 
-	void draw(double now);
+	void draw(double now, double dt);
 	void drawTable();
 	void drawBalls(double now);
 	void drawGuide();
@@ -511,6 +513,17 @@ void App::fingerDown(float x, float y)
 		return;
 	}
 	if (game_.shotInProgress() || botTurn()) return;
+	if (std::hypot(x - L_.spinCenter.x, y - L_.spinCenter.y) <= L_.spinRadius * 1.3f) {
+		if (now - lastSpinTap_ < 0.35) {
+			spinX_ = spinY_ = 0;
+			lastSpinTap_ = -100;
+			return;
+		}
+		lastSpinTap_ = now;
+		drag_ = Drag::Spin;
+		setSpinFromTouch(x, y);
+		return;
+	}
 	if (y >= L_.bottom.y) {
 		drag_ = Drag::Power;
 		powerStartX_ = x;
@@ -549,9 +562,29 @@ void App::fingerMove(float x, float y)
 		if (game_.canPlaceCue(p)) place_ = p;
 		break;
 	}
+	case Drag::Spin:
+		setSpinFromTouch(x, y);
+		break;
 	case Drag::None:
 		break;
 	}
+}
+
+// The icon's edge is the largest offset, and the dot is drawn at 80% of the radius at most,
+// so a touch is scaled the same way. A touch near the centre means no spin.
+void App::setSpinFromTouch(float x, float y)
+{
+	const double reach = L_.spinRadius * 0.8;
+	double sx = (x - L_.spinCenter.x) / reach, sy = -(y - L_.spinCenter.y) / reach;
+	const double len = std::hypot(sx, sy);
+	if (len > 1) {
+		sx /= len;
+		sy /= len;
+	} else if (len < 0.15) {
+		sx = sy = 0;
+	}
+	spinX_ = sx;
+	spinY_ = sy;
 }
 
 void App::fingerUp()
@@ -965,7 +998,7 @@ void App::drawBanner(double now)
 	if (game_.over) p.text("TAP TO PLAY AGAIN", x, y + h / 2 - 3.6f * u, 0.4f * u, theme_.accent, Align::Center);
 }
 
-void App::draw(double now)
+void App::draw(double now, double dt)
 {
 	if (game_.messageSerial != seenSerial_) {
 		seenSerial_ = game_.messageSerial;
@@ -980,7 +1013,7 @@ void App::draw(double now)
 		SDL_RenderPresent(renderer_);
 		return;
 	}
-	sprites_->update(game_.phys);
+	sprites_->update(game_.phys, std::min(dt, 0.05));
 	drawTable();
 	drawBalls(now);
 	const bool aiming = !game_.shotInProgress() && !game_.over && drag_ != Drag::Place;
@@ -1080,7 +1113,7 @@ void App::loop()
 
 		botTick(now);
 		advance(dt);
-		draw(now);
+		draw(now, dt);
 		++frames;
 		if (showFps && now - fpsSince >= 5) {
 			std::fprintf(stderr, "[kiss-shot] %.1f fps\n", frames / (now - fpsSince));
