@@ -1,14 +1,17 @@
 Name:           harbour-kiss-shot
 Version:        0.1.0
 Release:        1
-Summary:        Kiss Shot - a simple SDL2 arcade game for Sailfish OS
+Summary:        8-ball pool against a friend or the computer
+URL:            https://github.com/jussirantala/harbour-kiss-shot
 License:        LicenseRef-PolyForm-Noncommercial-1.0.0
 BuildRequires:  cmake
 BuildRequires:  pkgconfig(sdl2)
-Requires:       SDL2
 
 %description
-Kiss Shot is a plain SDL2 arcade game.
+Kiss Shot is an 8-ball pool game for Sailfish OS: two players on one phone, or
+one player against the computer (easy, normal, hard or expert). It is written
+in C++20 on plain SDL2 with OpenGL ES, with our own physics; the sound effects
+are recordings of real billiard balls (see /usr/share/harbour-kiss-shot/sounds/CREDITS.txt).
 
 %build
 # Under mb2 the build dir is the source tree itself, so only copy when it is not.
@@ -26,12 +29,12 @@ rm -rf build
 
 %install
 CMAKE=$(command -v cmake || echo $HOME/.local/bin/cmake)
-DESTDIR=%{buildroot} "$CMAKE" --install build
+DESTDIR=%{buildroot} "$CMAKE" --install build --strip
 
 %files
-%license LICENSE.md
 %{_bindir}/harbour-kiss-shot
 %{_datadir}/applications/harbour-kiss-shot.desktop
+%{_datadir}/harbour-kiss-shot/LICENSE.md
 %{_datadir}/icons/hicolor/86x86/apps/harbour-kiss-shot.png
 %{_datadir}/icons/hicolor/108x108/apps/harbour-kiss-shot.png
 %{_datadir}/icons/hicolor/128x128/apps/harbour-kiss-shot.png

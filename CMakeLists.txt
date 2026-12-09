@@ -56,5 +56,7 @@ foreach(_ks_sound ${KS_SOUND_FILES})
   install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/sounds/${_ks_sound}.wav
     DESTINATION ${CMAKE_INSTALL_DATADIR}/harbour-kiss-shot/sounds)
 endforeach()
+install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/LICENSE.md
+  DESTINATION ${CMAKE_INSTALL_DATADIR}/harbour-kiss-shot)
 install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/sounds/CREDITS.txt
   DESTINATION ${CMAKE_INSTALL_DATADIR}/harbour-kiss-shot/sounds)
