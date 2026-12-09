@@ -5,6 +5,7 @@
 #include "balls.h"
 #include "bot.h"
 #include "game.h"
+#include "mce.h"
 #include "painter.h"
 #include "theme.h"
 
@@ -135,6 +136,8 @@ private:
 
 	Game game_;
 	bool running_ = true, paused_ = false;
+	MceWatch mce_;
+	bool debugEvents_ = std::getenv("KS_DEBUG_EVENTS") != nullptr;
 	double aim_ = -kPi / 2;
 	double power_ = 0;
 	Drag drag_ = Drag::None;
@@ -181,6 +184,7 @@ private:
 	void syncPlacement();
 	Vec2 cuePos() const;
 	void joinBot();
+	void shiftClocks(double seconds);
 	bool isBot(int player) const;
 	bool botTurn() const;
 	bool fire(const Shot &s);
@@ -439,8 +443,26 @@ void App::botTick(double now)
 
 Vec2 App::cuePos() const { return game_.ballInHand ? place_ : game_.phys.balls[0].pos; }
 
+// Moves every stored timestamp on by the time the game stood still, so animations, the
+// bot's phases and timeouts carry on from where they stopped.
+void App::shiftClocks(double seconds)
+{
+	if (botPhase_ != BotPhase::Idle) botPhaseStart_ += seconds;
+	newConfirmUntil_ += seconds;
+	overSince_ += seconds;
+	startTime_ += seconds;
+	bannerTime_ += seconds;
+	lastSpinTap_ += seconds;
+	for (PotAnim &p : pots_)
+		if (p.start >= 0) p.start += seconds;
+}
+
 void App::handleEvent(const SDL_Event &e)
 {
+	// SDL_FINGER*/SDL_MOUSE* and the like are not window state; leave them out.
+	if (debugEvents_ && (e.type == SDL_WINDOWEVENT || e.type < SDL_KEYDOWN || e.type == SDL_DISPLAYEVENT))
+		std::fprintf(stderr, "[kiss-shot] event type 0x%x window-event %d t=%.3f\n", e.type,
+		             e.type == SDL_WINDOWEVENT ? e.window.event : -1, nowSeconds() - startTime_);
 	switch (e.type) {
 	case SDL_QUIT:
 		running_ = false;
@@ -1114,6 +1136,7 @@ int App::run()
 void App::loop()
 {
 	audio_.init();
+	mce_.init();
 	relayout();
 	// KS_AUTOSTART skips the menu: "two", "bot-easy"/"bot-normal"/"bot-hard"/"bot-expert" or
 	// "cvc-easy"/"cvc-normal"/"cvc-hard"/"cvc-expert".
@@ -1141,13 +1164,27 @@ void App::loop()
 	int frames = 0;
 	while (running_) {
 		SDL_Event e;
-		if (paused_) {
-			audio_.setPaused(true);
-			if (SDL_WaitEvent(&e)) handleEvent(e);
-			if (!paused_) {
-				audio_.setPaused(false);
-				last = nowSeconds();
+		mce_.poll();
+		if (paused_ || mce_.screenHidden()) {
+			// Nobody sees the game: no drawing, no physics, no audio and no bot search.
+			const double since = nowSeconds();
+			if (botPhase_ == BotPhase::Thinking) {
+				joinBot();
+				botPhase_ = BotPhase::Idle;  // thinks again on resume; the game state is unchanged
 			}
+			audio_.setPaused(true);
+			std::fprintf(stderr, "[kiss-shot] paused (sdl %d, screen hidden %d)\n", (int)paused_,
+			             (int)mce_.screenHidden());
+			while (running_ && (paused_ || mce_.screenHidden())) {
+				// Wakes a few times a second to look at the D-Bus; SDL events end the wait at once.
+				if (SDL_WaitEventTimeout(&e, 250)) handleEvent(e);
+				mce_.poll();
+			}
+			audio_.setPaused(false);
+			last = nowSeconds();
+			shiftClocks(last - since);
+			accum_ = 0;
+			std::fprintf(stderr, "[kiss-shot] resumed after %.1f s\n", last - since);
 			continue;
 		}
 		while (SDL_PollEvent(&e)) handleEvent(e);
