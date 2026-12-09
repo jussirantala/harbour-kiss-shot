@@ -80,10 +80,10 @@ void Audio::start(Sound s, float amp, float delay)
 	v.noise = rng_ | 1;
 	const float jitter = (float)((rng_ >> 8) & 0xFFFF) / 65535.f;
 	switch (s) {
-	case Sound::Click: v.freq = 2600 + 1100 * jitter; break;
+	case Sound::Click: v.freq = 750 + 350 * jitter; break;
 	case Sound::Cushion: v.freq = 120 + 50 * jitter; break;
 	case Sound::Pocket: v.freq = 80 + 20 * jitter; break;
-	case Sound::Cue: v.freq = 1100 + 300 * jitter; break;
+	case Sound::Cue: v.freq = 380 + 120 * jitter; break;
 	}
 	*slot = v;
 }
@@ -124,7 +124,12 @@ void Audio::mix(float *out, int frames)
 			float s = 0;
 			switch (v.sound) {
 			case Sound::Click:
-				s = std::sin(kTwoPi * v.freq * t) * std::exp(-t / 0.010f) * 0.55f + n * std::exp(-t / 0.0022f) * 0.45f;
+				// Short, dull knock: damped low-mid body, an inharmonic partial, a thump and
+				// low-passed noise. No long ringing (that is what made it sound like glass).
+				v.lp += (n - v.lp) * 0.35f;
+				s = std::sin(kTwoPi * v.freq * t) * std::exp(-t / 0.0045f) * 0.45f +
+				    std::sin(kTwoPi * v.freq * 1.48f * t) * std::exp(-t / 0.0025f) * 0.20f +
+				    std::sin(kTwoPi * 220.f * t) * std::exp(-t / 0.006f) * 0.30f + v.lp * std::exp(-t / 0.003f) * 0.70f;
 				break;
 			case Sound::Cushion:
 				v.lp += (n - v.lp) * 0.08f;
@@ -136,7 +141,8 @@ void Audio::mix(float *out, int frames)
 				    std::sin(kTwoPi * v.freq * 2.1f * t) * std::exp(-t / 0.05f) * 0.4f + v.lp * std::exp(-t / 0.03f);
 				break;
 			case Sound::Cue:
-				s = std::sin(kTwoPi * v.freq * t) * std::exp(-t / 0.012f) * 0.6f + n * std::exp(-t / 0.003f) * 0.5f;
+				v.lp += (n - v.lp) * 0.25f;
+				s = std::sin(kTwoPi * v.freq * t) * std::exp(-t / 0.006f) * 0.6f + v.lp * std::exp(-t / 0.004f) * 0.7f;
 				break;
 			}
 			out[i] += s * v.amp * 0.45f;
