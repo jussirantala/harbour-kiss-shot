@@ -32,4 +32,7 @@ DESTDIR=%{buildroot} "$CMAKE" --install build
 %license LICENSE.md
 %{_bindir}/harbour-kiss-shot
 %{_datadir}/applications/harbour-kiss-shot.desktop
-%{_datadir}/icons/hicolor/*/apps/harbour-kiss-shot.png
+%{_datadir}/icons/hicolor/86x86/apps/harbour-kiss-shot.png
+%{_datadir}/icons/hicolor/108x108/apps/harbour-kiss-shot.png
+%{_datadir}/icons/hicolor/128x128/apps/harbour-kiss-shot.png
+%{_datadir}/icons/hicolor/172x172/apps/harbour-kiss-shot.png
