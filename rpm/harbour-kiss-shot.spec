@@ -2,7 +2,8 @@ Name:           harbour-kiss-shot
 Version:        0.1.0
 Release:        1
 Summary:        Kiss Shot - a simple SDL2 arcade game for Sailfish OS
-License:        MIT
+License:        LicenseRef-PolyForm-Noncommercial-1.0.0
+BuildRequires:  cmake
 BuildRequires:  pkgconfig(sdl2)
 Requires:       SDL2
 
@@ -10,18 +11,22 @@ Requires:       SDL2
 Kiss Shot is a plain SDL2 arcade game.
 
 %build
-# cmake/ninja live in ~/.local/bin, not as system packages; no %%cmake macro.
-~/.local/bin/cmake -S %{_sourcedir}/.. -B build -G Ninja \
-  -DCMAKE_MAKE_PROGRAM=$HOME/.local/bin/ninja \
+cp %{_sourcedir}/../LICENSE.md .
+# On the phone cmake is pip-installed to ~/.local/bin; elsewhere use the system one.
+CMAKE=$(command -v cmake || echo $HOME/.local/bin/cmake)
+if command -v ninja >/dev/null 2>&1; then GEN=Ninja; else GEN="Unix Makefiles"; fi
+"$CMAKE" -S %{_sourcedir}/.. -B build -G "$GEN" \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_INSTALL_PREFIX=%{_prefix} \
   -DKS_SELFTEST=OFF
-~/.local/bin/cmake --build build
+"$CMAKE" --build build
 
 %install
-DESTDIR=%{buildroot} ~/.local/bin/cmake --install build
+CMAKE=$(command -v cmake || echo $HOME/.local/bin/cmake)
+DESTDIR=%{buildroot} "$CMAKE" --install build
 
 %files
+%license LICENSE.md
 %{_bindir}/harbour-kiss-shot
 %{_datadir}/applications/harbour-kiss-shot.desktop
 %{_datadir}/icons/hicolor/*/apps/harbour-kiss-shot.png
