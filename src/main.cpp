@@ -141,6 +141,7 @@ private:
 	double aim_ = -kPi / 2;
 	double power_ = 0;
 	Drag drag_ = Drag::None;
+	bool aimFromBehind_ = false; // aim mode chosen at touch-down
 	SDL_FingerID finger_ = 0;
 	float powerStartX_ = 0;
 	SDL_FPoint placeOffset_{};
@@ -587,6 +588,11 @@ void App::fingerDown(float x, float y)
 		}
 	}
 	drag_ = Drag::Aim;
+	// Decided once per drag: a touch behind the cue ball (the cue stick's side) pulls the cue
+	// like a real one; a touch in front points at the target, for when a cushion leaves no
+	// room behind the ball.
+	const Vec2 touch = L_.toTable(x, y) - cuePos();
+	aimFromBehind_ = touch.dot({std::cos(aim_), std::sin(aim_)}) < 0;
 	fingerMove(x, y);
 }
 
@@ -594,8 +600,7 @@ void App::fingerMove(float x, float y)
 {
 	switch (drag_) {
 	case Drag::Aim: {
-		// The finger is on the cue's side: aim points from the finger through the cue ball.
-		const Vec2 d = cuePos() - L_.toTable(x, y);
+		const Vec2 d = aimFromBehind_ ? cuePos() - L_.toTable(x, y) : L_.toTable(x, y) - cuePos();
 		if (d.len() > kBallR * 0.5) aim_ = std::atan2(d.y, d.x);
 		break;
 	}
@@ -1023,7 +1028,7 @@ void App::drawBottom(double now)
 	                     : game_.shotInProgress() ? ""
 	                     : botTurn() ? (botPhase_ == BotPhase::Thinking || botPhase_ == BotPhase::Idle ? "THINKING" : "COMPUTER AIMS")
 	                     : game_.ballInHand ? "BALL IN HAND: DRAG THE CUE BALL"
-	                                        : "DRAG THE CUE, SWIPE THE BAR";
+	                                        : "DRAG TO AIM, SWIPE THE BAR";
 	// The dots are drawn in a fixed-width slot so the text doesn't shift.
 	if (status == "THINKING") {
 		const float w = p.textWidth("THINKING...", 0.4f * u);
