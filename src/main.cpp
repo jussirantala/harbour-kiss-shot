@@ -594,7 +594,8 @@ void App::fingerMove(float x, float y)
 {
 	switch (drag_) {
 	case Drag::Aim: {
-		const Vec2 d = L_.toTable(x, y) - cuePos();
+		// The finger is on the cue's side: aim points from the finger through the cue ball.
+		const Vec2 d = cuePos() - L_.toTable(x, y);
 		if (d.len() > kBallR * 0.5) aim_ = std::atan2(d.y, d.x);
 		break;
 	}
@@ -1022,7 +1023,7 @@ void App::drawBottom(double now)
 	                     : game_.shotInProgress() ? ""
 	                     : botTurn() ? (botPhase_ == BotPhase::Thinking || botPhase_ == BotPhase::Idle ? "THINKING" : "COMPUTER AIMS")
 	                     : game_.ballInHand ? "BALL IN HAND: DRAG THE CUE BALL"
-	                                        : "AIM ON THE TABLE, SWIPE THE BAR";
+	                                        : "DRAG THE CUE, SWIPE THE BAR";
 	// The dots are drawn in a fixed-width slot so the text doesn't shift.
 	if (status == "THINKING") {
 		const float w = p.textWidth("THINKING...", 0.4f * u);
