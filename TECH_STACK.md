@@ -43,10 +43,11 @@ installed on the phone.
 |---|---|
 | 1 | **Two players on one phone** (the first version) |
 | 2 | **Single player against a bot** |
-| 3 | **Online multiplayer** against another phone, via the relay server |
+| – | **Online multiplayer**: postponed, not planned for now |
 
 Each step builds on the previous one: step 1 already routes every shot through `Shot`
-messages, so the bot (step 2) and the network (step 3) are just new sources of shots.
+messages, so the bot (step 2) is just a new source of shots. The same design keeps online play
+possible later without restructuring.
 
 ### Step 2: bot (computer opponent)
 
@@ -66,9 +67,9 @@ messages, so the bot (step 2) and the network (step 3) are just new sources of s
   queue), with a short "thinking" pause and the cue visibly lining up before the shot, so the UI
   stays smooth and the player can see what the bot does.
 
-## Step 3: online multiplayer
+## Online multiplayer (postponed)
 
-Online play comes last, but the game is designed for it from the start:
+Online play is on hold. This section is kept as the design for when it's picked up again:
 
 - **Shots and game state are serialisable messages.** The game logic only acts on a `Shot`
   (optional cue-ball placement, aim angle, power) and can export/import the full table state
