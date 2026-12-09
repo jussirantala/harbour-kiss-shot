@@ -8,6 +8,9 @@ BuildRequires:  cmake
 BuildRequires:  pkgconfig(sdl2)
 BuildRequires:  pkgconfig(dbus-1)
 
+# The store validator allows libdbus-1.so.3 but not its versioned symbol requirement.
+%global __requires_exclude ^libdbus-1\\.so\\.3\\(LIBDBUS_1_3\\).*$
+
 %description
 Kiss Shot is an 8-ball pool game for Sailfish OS: two players on one phone, or
 one player against the computer (easy, normal, hard or expert). It is written
