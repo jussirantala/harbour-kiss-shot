@@ -25,6 +25,10 @@ option(KS_SELFTEST "Build the headless physics/rules self-test" OFF)
 if(KS_SELFTEST)
   add_executable(ks-selftest tests/selftest.cpp)
   target_link_libraries(ks-selftest PRIVATE kscore)
+  # Loads the sound files like the game does and lists them (needs no audio device).
+  add_executable(ks-soundcheck tools/soundcheck.cpp src/audio.cpp)
+  target_include_directories(ks-soundcheck PRIVATE src)
+  target_link_libraries(ks-soundcheck PRIVATE PkgConfig::SDL2)
 endif()
 
 # Packaging install rules.
@@ -36,3 +40,14 @@ foreach(_ks_icon_size 86 108 128 172)
   install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/icons/${_ks_icon_size}x${_ks_icon_size}/harbour-kiss-shot.png
     DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/${_ks_icon_size}x${_ks_icon_size}/apps)
 endforeach()
+
+# Sound recordings (and their licences) are found at runtime next to the binary.
+set(KS_SOUND_FILES click1 click2 click3 click4 click5 click6 click7
+  cushion1 cushion2 cushion3 cue1 cue2 cue3 cue4
+  pocket1 pocket2 pocket3 pocket4 pocket5 break1 break2)
+foreach(_ks_sound ${KS_SOUND_FILES})
+  install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/sounds/${_ks_sound}.wav
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/harbour-kiss-shot/sounds)
+endforeach()
+install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/sounds/CREDITS.txt
+  DESTINATION ${CMAKE_INSTALL_DATADIR}/harbour-kiss-shot/sounds)
