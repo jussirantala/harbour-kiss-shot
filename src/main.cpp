@@ -43,9 +43,9 @@ constexpr double kPi = 3.14159265358979323846;
 
 // The levels chooseShot() takes, easiest first. The menu and KS_AUTOSTART name them the
 // same way, so one level has one spelling.
-constexpr const char *kLevelName[3] = {"EASY", "NORMAL", "HARD"};
-constexpr const char *kLevelStart[3] = {"bot-easy", "bot-normal", "bot-hard"};
-constexpr const char *kComputerMatchStart[3] = {"cvc-easy", "cvc-normal", "cvc-hard"};
+constexpr const char *kLevelName[kBotLevels] = {"EASY", "NORMAL", "HARD", "EXPERT"};
+constexpr const char *kLevelStart[kBotLevels] = {"bot-easy", "bot-normal", "bot-hard", "bot-expert"};
+constexpr const char *kComputerMatchStart[kBotLevels] = {"cvc-easy", "cvc-normal", "cvc-hard", "cvc-expert"};
 
 double nowSeconds()
 {
@@ -158,7 +158,7 @@ private:
 	Mode mode_ = Mode::TwoPlayers;
 	int botLevel_ = 0;
 	Screen screen_ = Screen::Opponents;
-	std::array<SDL_FRect, 3> menuBtn_{};
+	std::array<SDL_FRect, kBotLevels> menuBtn_{};  // the opponent screen uses the first three
 	// The cue tip offset the human sets in the spin control (same meaning as Shot::spinX/Y).
 	double spinX_ = 0, spinY_ = 0;
 	double lastSpinTap_ = -100;
@@ -509,7 +509,7 @@ void App::menuTap(float x, float y)
 		}
 		return;
 	}
-	for (int i = 0; i < 3; ++i) {
+	for (int i = 0; i < kBotLevels; ++i) {
 		if (!inside(menuBtn_[i], x, y)) continue;
 		botLevel_ = i;
 		startGame();
@@ -968,13 +968,15 @@ void App::drawMenu()
 		menuBtn_[0] = {bx, 42.0f * u, bw, bh};
 		menuBtn_[1] = {bx, 54.0f * u, bw, bh};
 		menuBtn_[2] = {bx, 66.0f * u, bw, bh};
+		menuBtn_[3] = {};
 		menuButton(menuBtn_[0], "TWO PLAYERS");
 		menuButton(menuBtn_[1], "VS COMPUTER");
 		menuButton(menuBtn_[2], "COMPUTER VS COMPUTER");
 		return;
 	}
 	p.text(mode_ == Mode::ComputerVsComputer ? "COMPUTER VS COMPUTER" : "VS COMPUTER", cx, 22.0f * u, (mode_ == Mode::ComputerVsComputer ? 0.55f : 0.7f) * u, theme_.text, Align::Center);
-	for (int i = 0; i < 3; ++i) {
+	// Four levels on the same 12u pitch end at 87u, well inside a portrait screen.
+	for (int i = 0; i < kBotLevels; ++i) {
 		menuBtn_[i] = {bx, (42.0f + 12.0f * i) * u, bw, bh};
 		menuButton(menuBtn_[i], kLevelName[i]);
 	}
@@ -1113,14 +1115,14 @@ void App::loop()
 {
 	audio_.init();
 	relayout();
-	// KS_AUTOSTART skips the menu: "two", "bot-easy"/"bot-normal"/"bot-hard" or
-	// "cvc-easy"/"cvc-normal"/"cvc-hard".
+	// KS_AUTOSTART skips the menu: "two", "bot-easy"/"bot-normal"/"bot-hard"/"bot-expert" or
+	// "cvc-easy"/"cvc-normal"/"cvc-hard"/"cvc-expert".
 	if (const char *a = std::getenv("KS_AUTOSTART")) {
 		if (std::strcmp(a, "two") == 0) {
 			mode_ = Mode::TwoPlayers;
 			startGame();
 		} else {
-			for (int i = 0; i < 3; ++i) {
+			for (int i = 0; i < kBotLevels; ++i) {
 				const bool vs = std::strcmp(a, kLevelStart[i]) == 0;
 				const bool cvc = std::strcmp(a, kComputerMatchStart[i]) == 0;
 				if (!vs && !cvc) continue;

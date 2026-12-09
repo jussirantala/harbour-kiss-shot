@@ -4,7 +4,7 @@
 are generated in code, and the physics is our own.
 
 - Two players on one phone
-- Play against the computer (easy, normal, hard)
+- Play against the computer (easy, normal, hard, expert)
 - Online play is planned (relay server: `harbour-kiss-shot-server`)
 
 ## Build on the phone
