@@ -199,7 +199,7 @@ void Audio::start(Sound s, float amp, float delay)
 	const float jitter = (float)((rng_ >> 8) & 0xFFFF) / 65535.f;
 	switch (s) {
 	case Sound::Click: v.freq = 2200 + 600 * jitter; break;
-	case Sound::Cushion: v.freq = 120 + 50 * jitter; break;
+	case Sound::Cushion: v.freq = 200 + 100 * jitter; break;
 	case Sound::Pocket: v.freq = 80 + 20 * jitter; break;
 	case Sound::Cue:
 	case Sound::Break: v.freq = 380 + 120 * jitter; break;
@@ -269,8 +269,14 @@ void Audio::mix(float *out, int frames)
 				    std::sin(kTwoPi * v.freq * 0.5f * t) * std::exp(-t / 0.015f) * 0.3f;
 				break;
 			case Sound::Cushion:
-				v.lp += (n - v.lp) * 0.08f;
-				s = std::sin(kTwoPi * v.freq * t) * std::exp(-t / 0.045f) * 0.8f + v.lp * std::exp(-t / 0.012f) * 0.9f;
+				// Ball on a cloth-covered rubber rail: a soft, dull thump (damped low sine gliding
+				// down, a little cloth body at twice its pitch, low-passed noise), 2 ms attack,
+				// nothing sharp. Same recipe as tools/make-cushion.py, which makes the sound files.
+				v.lp += (n - v.lp) * 0.05f;
+				s = (std::sin(kTwoPi * v.freq * (0.75f + 0.25f * std::exp(-t / 0.03f)) * t) * std::exp(-t / 0.03f) +
+				     0.35f * std::sin(kTwoPi * 2 * v.freq * 0.8f * t) * std::exp(-t / 0.014f) +
+				     2.5f * v.lp * std::exp(-t / 0.012f)) *
+				    (0.5f - 0.5f * std::cos(0.5f * kTwoPi * std::min(1.f, t / 0.002f)));
 				break;
 			case Sound::Pocket:
 				v.lp += (n - v.lp) * 0.05f;

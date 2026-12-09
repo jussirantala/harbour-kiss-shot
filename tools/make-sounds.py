@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Cut the game's sound effects out of the downloaded source recordings.
 
+(The cushion sounds are synthesised by tools/make-cushion.py.)
 Usage: tools/make-sounds.py DOWNLOAD_DIR OUTPUT_DIR
 DOWNLOAD_DIR holds one sub-directory per source (see SOURCES; the files are not in the
 repository, see sounds/CREDITS.txt for where to get them). Needs ffmpeg. Output: mono
@@ -27,7 +28,6 @@ SOURCES = {
 
 # output name: group, source, onset (s, found exactly by find_onset), length (ms),
 # fade-out (ms), ffmpeg filter or "".
-DARK = "highpass=f=60,lowpass=f=1400"
 CUTS = {
     "click1": ("click", "cymeon", 10.147, 130, 90, ""),
     "click2": ("click", "cymeon", 21.288, 130, 90, ""),
@@ -36,9 +36,6 @@ CUTS = {
     "click5": ("click", "kelsey2", 0.874, 150, 100, ""),
     "click6": ("click", "kelsey3", 0.744, 150, 100, ""),
     "click7": ("click", "lukas", 1.547, 130, 90, ""),
-    "cushion1": ("cushion", "cymeon", 36.679, 170, 110, "highpass=f=50"),
-    "cushion2": ("cushion", "kelsey3", 0.744, 160, 110, DARK),
-    "cushion3": ("cushion", "amber", 5.067, 170, 120, DARK),
     "cue1": ("cue", "kvvcue", 0.41, 60, 30, "highpass=f=60"),
     "cue2": ("cue", "kvvcue", 2.41, 60, 30, "highpass=f=60"),
     "cue3": ("cue", "kvvcue", 4.37, 60, 30, "highpass=f=60"),
@@ -54,7 +51,7 @@ CUTS = {
 # Per group: (peak target, loudness target) as fractions of full scale. A clip's gain is the
 # smaller of what puts its peak at the peak target and what puts its RMS over the first 40 ms
 # at the loudness target, so that a 1 ms spike is not left far quieter than a clack with a body.
-TARGET = {"click": (0.85, 0.14), "cushion": (0.85, 0.16), "cue": (0.85, 0.2),
+TARGET = {"click": (0.85, 0.14), "cue": (0.85, 0.2),
           "pocket": (0.85, 0.12), "break": (0.9, 0.2)}
 
 

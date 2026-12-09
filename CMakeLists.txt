@@ -43,7 +43,7 @@ endforeach()
 
 # Sound recordings (and their licences) are found at runtime next to the binary.
 set(KS_SOUND_FILES click1 click2 click3 click4 click5 click6 click7
-  cushion1 cushion2 cushion3 cue1 cue2 cue3 cue4
+  cushion1 cushion2 cushion3 cushion4 cue1 cue2 cue3 cue4
   pocket1 pocket2 pocket3 pocket4 pocket5 break1 break2)
 foreach(_ks_sound ${KS_SOUND_FILES})
   install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/sounds/${_ks_sound}.wav

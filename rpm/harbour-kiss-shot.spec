@@ -46,6 +46,7 @@ DESTDIR=%{buildroot} "$CMAKE" --install build
 %{_datadir}/harbour-kiss-shot/sounds/cushion1.wav
 %{_datadir}/harbour-kiss-shot/sounds/cushion2.wav
 %{_datadir}/harbour-kiss-shot/sounds/cushion3.wav
+%{_datadir}/harbour-kiss-shot/sounds/cushion4.wav
 %{_datadir}/harbour-kiss-shot/sounds/cue1.wav
 %{_datadir}/harbour-kiss-shot/sounds/cue2.wav
 %{_datadir}/harbour-kiss-shot/sounds/cue3.wav
