@@ -12,8 +12,26 @@ add_library(kscore STATIC src/physics.cpp src/game.cpp)
 target_include_directories(kscore PUBLIC src)
 target_compile_options(kscore PRIVATE -Wall -Wextra)
 
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(SDL2 REQUIRED IMPORTED_TARGET sdl2)
+
+add_executable(harbour-kiss-shot
+  src/main.cpp src/painter.cpp src/balls.cpp src/audio.cpp)
+target_link_libraries(harbour-kiss-shot PRIVATE kscore PkgConfig::SDL2)
+target_compile_options(harbour-kiss-shot PRIVATE -Wall -Wextra)
+
 option(KS_SELFTEST "Build the headless physics/rules self-test" OFF)
 if(KS_SELFTEST)
   add_executable(ks-selftest tests/selftest.cpp)
   target_link_libraries(ks-selftest PRIVATE kscore)
 endif()
+
+# Packaging install rules.
+include(GNUInstallDirs)
+install(TARGETS harbour-kiss-shot RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(FILES harbour-kiss-shot.desktop
+  DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+foreach(_ks_icon_size 86 108 128 172)
+  install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/icons/${_ks_icon_size}x${_ks_icon_size}/harbour-kiss-shot.png
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/${_ks_icon_size}x${_ks_icon_size}/apps)
+endforeach()

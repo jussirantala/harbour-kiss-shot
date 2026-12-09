@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Kiss Shot
+Icon=harbour-kiss-shot
+Exec=/usr/bin/harbour-kiss-shot
+X-Nemo-Application-Type=no-invoker
+
+[X-Sailjail]
+Sandboxing=Disabled
