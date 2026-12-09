@@ -11,7 +11,8 @@ Requires:       SDL2
 Kiss Shot is a plain SDL2 arcade game.
 
 %build
-cp %{_sourcedir}/../LICENSE.md .
+# Under mb2 the build dir is the source tree itself, so only copy when it is not.
+[ -e LICENSE.md ] || cp %{_sourcedir}/../LICENSE.md .
 # On the phone cmake is pip-installed to ~/.local/bin; elsewhere use the system one.
 CMAKE=$(command -v cmake || echo $HOME/.local/bin/cmake)
 if command -v ninja >/dev/null 2>&1; then GEN=Ninja; else GEN="Unix Makefiles"; fi
