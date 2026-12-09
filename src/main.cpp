@@ -1207,9 +1207,6 @@ void App::loop()
 			testShot_.clear();
 		}
 
-		// Computer against computer plays on by itself.
-		if (screen_ == Screen::Play && mode_ == Mode::ComputerVsComputer && game_.over && now - overSince_ > 3.0)
-			startGame();
 		botTick(now);
 		advance(dt);
 		draw(now, dt);
