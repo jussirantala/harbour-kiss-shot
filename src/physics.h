@@ -20,8 +20,8 @@ namespace ks {
 
 constexpr int kBallCount = 16;       // 0 = cue ball, 1..7 solids, 8, 9..15 stripes
 constexpr double kBallR = 0.028575;  // 57.15 mm balls
-constexpr double kTableW = 1.27;     // 9 ft table playing surface
-constexpr double kTableL = 2.54;
+constexpr double kTableW = 0.991;    // 7 ft bar table playing surface, 39 in
+constexpr double kTableL = 1.981;    // 78 in
 constexpr double kCushionDepth = 0.055;  // cushion nose to wood, for drawing
 
 struct Ball {

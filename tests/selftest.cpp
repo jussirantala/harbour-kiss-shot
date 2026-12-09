@@ -100,13 +100,13 @@ static void testRoundTrips()
 
 	Shot s;
 	s.placeCue = true;
-	s.cuePos = {0.5, 2.0};
+	s.cuePos = {kTableW / 2, kTableL * 0.8};
 	s.angle = 1.234567;
 	s.power = 0.42;
 	Shot p;
 	CHECK(Shot::parse(s.serialize(), p), "shot parse failed");
 	CHECK(p.placeCue && std::fabs(p.angle - s.angle) < 1e-6 && std::fabs(p.power - 0.42) < 1e-6 &&
-	          std::fabs(p.cuePos.y - 2.0) < 1e-6,
+	          std::fabs(p.cuePos.y - s.cuePos.y) < 1e-6,
 	      "shot round trip differs: %s", p.serialize().c_str());
 	CHECK(!Shot::parse("SHOT 1 nan 0 0 0", p), "nan accepted");
 
@@ -174,7 +174,8 @@ static void testPotAndTurn()
 	e.group[0] = Group::Solids;
 	e.group[1] = Group::Stripes;
 	e.phys.balls[1].onTable = true;
-	e.phys.balls[1].pos = {1.0, 2.2};
+	// The 1-ball stays put somewhere else on the table: same offsets from the rails.
+	e.phys.balls[1].pos = {kTableW - 0.27, kTableL - 0.34};
 	e.phys.balls[8].onTable = true;
 	e.phys.balls[8].pos = {0.30, 0.30};
 	e.phys.balls[0].pos = {0.60, 0.60};
@@ -265,8 +266,8 @@ static void testStunFollowDraw()
 	for (int k = 0; k < 3; ++k) {
 		Physics p = bareTable();
 		p.balls[0].onTable = p.balls[1].onTable = true;
-		p.balls[0].pos = {kTableW / 2, 2.2};
-		p.balls[1].pos = {kTableW / 2, 2.2 - 0.15 - 2 * kBallR};
+		p.balls[0].pos = {kTableW / 2, kTableL - 0.34};
+		p.balls[1].pos = {kTableW / 2, kTableL - 0.34 - 0.15 - 2 * kBallR};
 		p.strike(0, -M_PI / 2, 2.0, 0, spins[k]);
 		std::vector<PhysicsEvent> ev;
 		Ball before = p.balls[0];
@@ -555,7 +556,7 @@ static void testFrozenCueBall()
 	g.current = 1;
 	g.group[0] = Group::Solids;
 	g.group[1] = Group::Stripes;  // all stripes gone: the 8 is the target
-	const Vec2 cue{0.635, 2.032};
+	const Vec2 cue{kTableW / 2, kTableL - 0.508};
 	const auto put = [&](int i, Vec2 p) {
 		g.phys.balls[i].onTable = true;
 		g.phys.balls[i].pos = p;
@@ -564,8 +565,8 @@ static void testFrozenCueBall()
 	};
 	put(0, cue);
 	put(1, cue + Vec2{0.6, -0.8} * (2 * kBallR));
-	put(2, {1.2, 1.9});
-	put(8, {1.23, 1.79});
+	put(2, {kTableW - 0.07, kTableL - 0.64});
+	put(8, {kTableW - 0.04, kTableL - 0.75});
 	CHECK(!g.canPlaceCue(cue), "setup: the frozen cue ball should fail canPlaceCue");
 
 	Shot stay;
@@ -605,12 +606,12 @@ static void testSettlesAtRest()
 		g.ballInHand = false;
 		for (int i = 3; i < kBallCount; ++i)
 			if (i != 8) g.phys.balls[i].onTable = false;
-		const Vec2 c{1.0 + 0.2 * U(rng), 0.05 + 0.3 * U(rng)};
+		const Vec2 c{kTableW - 0.27 + 0.2 * U(rng), 0.05 + 0.3 * U(rng)};
 		g.phys.balls[0].pos = c;
 		const double a = U(rng) * 6.28;
 		g.phys.balls[1].pos = c + Vec2{std::cos(a), std::sin(a)} * (2 * kBallR);
-		g.phys.balls[2].pos = {1.2, 1.0};
-		g.phys.balls[8].pos = {1.2, 1.0 + 2 * kBallR};
+		g.phys.balls[2].pos = {kTableW - 0.07, kTableL * 0.4};
+		g.phys.balls[8].pos = {kTableW - 0.07, kTableL * 0.4 + 2 * kBallR};
 		Shot s;
 		s.angle = U(rng) * 6.28;
 		s.power = 0.1 + 0.9 * U(rng);
@@ -734,12 +735,12 @@ static void testBotStrategy()
 		g.phys.balls[i].onTable = true;
 		g.phys.balls[i].pos = p;
 	};
-	put(0, {0.60, 1.90});
-	put(3, {0.40, 0.60});
+	put(0, {kTableW / 2, kTableL * 0.72});
+	put(3, {0.30, 0.25});
 	const Vec2 toward = (g.phys.balls[3].pos - g.phys.balls[0].pos).norm();
 	put(10, g.phys.balls[0].pos + toward * (2 * kBallR + 0.004));
-	put(11, {1.00, 1.20});
-	put(8, {0.90, 0.30});
+	put(11, {kTableW - 0.10, kTableL * 0.45});
+	put(8, {kTableW - 0.10, 0.60});
 	for (int level : {2, 3}) {
 		const Game after = played(g, chooseShot(g, level, 3));
 		CHECK(after.message.find("FOUL") == std::string::npos, "level %d fouled out of a snooker: %s", level,
@@ -754,7 +755,7 @@ static void testBotStrategy()
 	e.phys.balls[8].onTable = true;
 	e.phys.balls[8].pos = {0.40, 0.40};
 	e.phys.balls[12].onTable = true;
-	e.phys.balls[12].pos = {1.0, 2.0};
+	e.phys.balls[12].pos = {kTableW - 0.27, kTableL - 0.54};
 	for (int level : {1, 2, 3}) {
 		const Game after = played(e, chooseShot(e, level, 4));
 		CHECK(after.over && after.winner == 0, "level %d missed the winning 8: %s", level, after.message.c_str());
