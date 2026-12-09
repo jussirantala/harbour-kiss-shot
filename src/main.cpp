@@ -1,7 +1,9 @@
-// Kiss Shot: native pool for Sailfish OS. Step 1: two players on one phone.
+// Kiss Shot: native pool for Sailfish OS. Step 1: two players on one phone. Step 2: play
+// against the computer, chosen on a start menu.
 
 #include "audio.h"
 #include "balls.h"
+#include "bot.h"
 #include "game.h"
 #include "painter.h"
 #include "theme.h"
@@ -14,6 +16,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -35,6 +38,11 @@ namespace {
 
 constexpr double kRailOuter = kCushionDepth + 0.065;  // cushion + wood, metres
 constexpr double kPi = 3.14159265358979323846;
+
+// The levels chooseShot() takes, easiest first. The menu and KS_AUTOSTART name them the
+// same way, so one level has one spelling.
+constexpr const char *kLevelName[3] = {"EASY", "NORMAL", "HARD"};
+constexpr const char *kLevelStart[3] = {"bot-easy", "bot-normal", "bot-hard"};
 
 double nowSeconds()
 {
@@ -88,6 +96,9 @@ Layout computeLayout(int w, int h)
 
 enum class Drag { None, Aim, Power, Place };
 
+// Which screen is up. The menu picks the opponent first; the computer then picks its level.
+enum class Screen { Opponents, Difficulty, Play };
+
 struct PotAnim {
 	double start = -1;
 	Vec2 from, to;
@@ -128,6 +139,11 @@ private:
 	double accum_ = 0;
 	std::string testShot_;
 	double startTime_ = 0;
+	// The computer opponent. botMode_ also decides the label of the second score panel.
+	bool botMode_ = false;
+	int botLevel_ = 0;
+	Screen screen_ = Screen::Opponents;
+	std::array<SDL_FRect, 3> menuBtn_{};
 
 	bool initVideo();
 	void loop();
@@ -136,6 +152,10 @@ private:
 	void newGame();
 	void syncPlacement();
 	Vec2 cuePos() const;
+	void joinBot();
+	void toMenu();
+	void startGame();
+	void menuTap(float x, float y);
 
 	void handleEvent(const SDL_Event &e);
 	void fingerDown(float x, float y);
@@ -151,6 +171,8 @@ private:
 	void drawGuide();
 	void drawCue();
 	void drawHud();
+	void drawMenu();
+	void menuButton(const SDL_FRect &b, const char *label);
 	void drawBottom();
 	void drawBanner(double now);
 };
@@ -239,6 +261,22 @@ void App::newGame()
 	syncPlacement();
 }
 
+// A new game always starts from the menu; the menu is what decides the opponent.
+void App::startGame()
+{
+	newConfirmUntil_ = 0;
+	newGame();
+	screen_ = Screen::Play;
+}
+
+void App::toMenu()
+{
+	newConfirmUntil_ = 0;
+	power_ = 0;
+	drag_ = Drag::None;
+	screen_ = Screen::Opponents;
+}
+
 void App::syncPlacement()
 {
 	if (game_.ballInHand && !placeSynced_) {
@@ -302,20 +340,47 @@ void App::handleEvent(const SDL_Event &e)
 
 bool inside(const SDL_FRect &r, float x, float y) { return x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h; }
 
+void App::menuTap(float x, float y)
+{
+	// The button rects only exist once the menu has been drawn.
+	if (menuBtn_[0].w <= 0) return;
+	if (screen_ == Screen::Opponents) {
+		if (inside(menuBtn_[0], x, y)) {
+			botMode_ = false;
+			startGame();
+		} else if (inside(menuBtn_[1], x, y)) {
+			// The level is the next choice on the screen.
+			botMode_ = true;
+			screen_ = Screen::Difficulty;
+		}
+		return;
+	}
+	for (int i = 0; i < 3; ++i) {
+		if (!inside(menuBtn_[i], x, y)) continue;
+		botLevel_ = i;
+		startGame();
+		break;
+	}
+}
+
 void App::fingerDown(float x, float y)
 {
 	const double now = nowSeconds();
+	if (screen_ != Screen::Play) {
+		menuTap(x, y);
+		return;
+	}
 	if (inside(L_.newButton, x, y)) {
 		if (now < newConfirmUntil_) {
 			newConfirmUntil_ = 0;
-			newGame();
+			toMenu();
 		} else {
 			newConfirmUntil_ = now + 3.0;
 		}
 		return;
 	}
 	if (game_.over) {
-		if (now - overSince_ > 1.0) newGame();
+		if (now - overSince_ > 1.0) startGame();
 		return;
 	}
 	if (game_.shotInProgress()) return;
@@ -671,6 +736,41 @@ void App::drawHud()
 	p.text(confirm ? "AGAIN" : "GAME", b.x + b.w / 2, line2Top, 0.38f * u, tc, Align::Center);
 }
 
+// The start menu: the game, then the opponent. Buttons in the same style as NEW GAME.
+void App::drawMenu()
+{
+	Painter &p = *paint_;
+	const float u = L_.u;
+	const float cx = L_.w / 2.f;
+	// 1u per font pixel: "KISS SHOT" is 9 glyphs, 54% of the screen wide.
+	p.text("KISS SHOT", cx, 12.0f * u, 1.0f * u, theme_.text, Align::Center);
+
+	const float bw = 64.0f * u, bh = 9.0f * u;
+	const float bx = cx - bw / 2;
+	if (screen_ == Screen::Opponents) {
+		menuBtn_[0] = {bx, 42.0f * u, bw, bh};
+		menuBtn_[1] = {bx, 54.0f * u, bw, bh};
+		menuBtn_[2] = {};
+		menuButton(menuBtn_[0], "TWO PLAYERS");
+		menuButton(menuBtn_[1], "VS COMPUTER");
+		return;
+	}
+	p.text("VS COMPUTER", cx, 22.0f * u, 0.7f * u, theme_.text, Align::Center);
+	for (int i = 0; i < 3; ++i) {
+		menuBtn_[i] = {bx, (42.0f + 12.0f * i) * u, bw, bh};
+		menuButton(menuBtn_[i], kLevelName[i]);
+	}
+}
+
+void App::menuButton(const SDL_FRect &b, const char *label)
+{
+	Painter &p = *paint_;
+	const float u = L_.u;
+	p.roundedRect(b.x, b.y, b.w, b.h, 1.6f * u, theme_.panelActive);
+	const float px = 0.55f * u;
+	p.text(label, b.x + b.w / 2, b.y + b.h / 2 - 3.5f * px, px, theme_.text, Align::Center);
+}
+
 void App::drawBottom()
 {
 	Painter &p = *paint_;
@@ -726,6 +826,11 @@ void App::draw(double now)
 	const SDL_Color bg = theme_.background;
 	SDL_SetRenderDrawColor(renderer_, bg.r, bg.g, bg.b, 255);
 	SDL_RenderClear(renderer_);
+	if (screen_ != Screen::Play) {
+		drawMenu();
+		SDL_RenderPresent(renderer_);
+		return;
+	}
 	sprites_->update(game_.phys);
 	drawTable();
 	drawBalls(now);
@@ -772,7 +877,21 @@ void App::loop()
 {
 	audio_.init();
 	relayout();
-	newGame();
+	// KS_AUTOSTART skips the menu: "two", or "bot-easy"/"bot-normal"/"bot-hard".
+	if (const char *a = std::getenv("KS_AUTOSTART")) {
+		if (std::strcmp(a, "two") == 0) {
+			botMode_ = false;
+			startGame();
+		} else {
+			for (int i = 0; i < 3; ++i) {
+				if (std::strcmp(a, kLevelStart[i]) != 0) continue;
+				botMode_ = true;
+				botLevel_ = i;
+				startGame();
+				break;
+			}
+		}
+	}
 	if (const char *t = std::getenv("KS_TEST_SHOT")) testShot_ = t;  // e.g. "SHOT 0 0 0 -1.5708 1"
 	const bool showFps = std::getenv("KS_FPS") != nullptr;
 
@@ -795,7 +914,7 @@ void App::loop()
 		const double dt = now - last;
 		last = now;
 
-		if (!testShot_.empty() && now - startTime_ > 2.0) {
+		if (screen_ == Screen::Play && !testShot_.empty() && now - startTime_ > 2.0) {
 			Shot s;
 			if (Shot::parse(testShot_, s)) {
 				aim_ = s.angle;
