@@ -6,6 +6,7 @@ URL:            https://github.com/jussirantala/harbour-kiss-shot
 License:        LicenseRef-PolyForm-Noncommercial-1.0.0
 BuildRequires:  cmake
 BuildRequires:  pkgconfig(sdl2)
+BuildRequires:  pkgconfig(dbus-1)
 
 %description
 Kiss Shot is an 8-ball pool game for Sailfish OS: two players on one phone, or
