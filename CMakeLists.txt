@@ -17,7 +17,8 @@ pkg_check_modules(SDL2 REQUIRED IMPORTED_TARGET sdl2)
 
 add_executable(harbour-kiss-shot
   src/main.cpp src/painter.cpp src/balls.cpp src/audio.cpp)
-target_link_libraries(harbour-kiss-shot PRIVATE kscore PkgConfig::SDL2)
+find_package(Threads REQUIRED)
+target_link_libraries(harbour-kiss-shot PRIVATE kscore PkgConfig::SDL2 Threads::Threads)
 target_compile_options(harbour-kiss-shot PRIVATE -Wall -Wextra)
 
 option(KS_SELFTEST "Build the headless physics/rules self-test" OFF)

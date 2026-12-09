@@ -12,12 +12,14 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <thread>
 #include <vector>
 
 // libhybris / bionic TLS compatibility (aarch64).
@@ -59,6 +61,8 @@ struct Layout {
 	SDL_FRect newButton{};
 	SDL_FRect bottom{};  // touch zone for the power bar
 	SDL_FRect bar{};
+	SDL_FPoint spinCenter{};  // the cue-ball icon next to the power bar
+	float spinRadius = 0;
 
 	SDL_FPoint toScreen(Vec2 p) const { return {ox + (float)(p.x * scale), oy + (float)(p.y * scale)}; }
 	Vec2 toTable(float x, float y) const { return {(x - ox) / scale, (y - oy) / scale}; }
@@ -90,11 +94,16 @@ Layout computeLayout(int w, int h)
 
 	const float tableBottom = tableTop + tableH;
 	L.bottom = {0, tableBottom, (float)w, h - tableBottom};
-	L.bar = {8 * u, tableBottom + 7 * u, w - 16 * u, 6 * u};
+	L.spinRadius = 4.5f * u;
+	L.spinCenter = {w - 9.5f * u, tableBottom + 10 * u};
+	L.bar = {6 * u, tableBottom + 7 * u, w - 22.5f * u, 6 * u};
 	return L;
 }
 
 enum class Drag { None, Aim, Power, Place };
+
+// The computer's turn, step by step. Thinking runs on another thread; the rest is animation.
+enum class BotPhase { Idle, Thinking, Pause, Place, Rotate, Spin, Power };
 
 // Which screen is up. The menu picks the opponent first; the computer then picks its level.
 enum class Screen { Opponents, Difficulty, Play };
@@ -106,6 +115,7 @@ struct PotAnim {
 
 class App {
 public:
+	~App() { joinBot(); }
 	int run();
 
 private:
@@ -144,6 +154,16 @@ private:
 	int botLevel_ = 0;
 	Screen screen_ = Screen::Opponents;
 	std::array<SDL_FRect, 3> menuBtn_{};
+	// The cue tip offset the human sets in the spin control (same meaning as Shot::spinX/Y).
+	double spinX_ = 0, spinY_ = 0;
+	// The computer's thinking thread and the shot it animates.
+	std::thread botThread_;
+	std::atomic<bool> botDone_{false};
+	Shot botResult_;
+	BotPhase botPhase_ = BotPhase::Idle;
+	double botPhaseStart_ = 0;
+	double botAimFrom_ = 0;
+	Vec2 botPlaceFrom_;
 
 	bool initVideo();
 	void loop();
@@ -153,6 +173,9 @@ private:
 	void syncPlacement();
 	Vec2 cuePos() const;
 	void joinBot();
+	bool botTurn() const;
+	void startBotThinking();
+	void botTick(double now);
 	void toMenu();
 	void startGame();
 	void menuTap(float x, float y);
@@ -173,7 +196,7 @@ private:
 	void drawHud();
 	void drawMenu();
 	void menuButton(const SDL_FRect &b, const char *label);
-	void drawBottom();
+	void drawBottom(double now);
 	void drawBanner(double now);
 };
 
@@ -250,6 +273,9 @@ void App::makeFelt()
 
 void App::newGame()
 {
+	joinBot();
+	botPhase_ = BotPhase::Idle;
+	spinX_ = spinY_ = 0;
 	const uint32_t seed = (uint32_t)(nowSeconds() * 1000.0);
 	game_.newGame(seed);
 	sprites_->resetOrientation(seed);
@@ -271,6 +297,9 @@ void App::startGame()
 
 void App::toMenu()
 {
+	joinBot();
+	botPhase_ = BotPhase::Idle;
+	spinX_ = spinY_ = 0;
 	newConfirmUntil_ = 0;
 	power_ = 0;
 	drag_ = Drag::None;
@@ -284,6 +313,104 @@ void App::syncPlacement()
 		placeSynced_ = true;
 	}
 	if (!game_.ballInHand) placeSynced_ = false;
+}
+
+// Waits for the thinking thread and throws its answer away.
+void App::joinBot()
+{
+	if (botThread_.joinable()) botThread_.join();
+	botDone_ = false;
+}
+
+// The computer plays player 2.
+bool App::botTurn() const { return botMode_ && game_.current == 1 && !game_.over; }
+
+void App::startBotThinking()
+{
+	const int level = botLevel_;
+	const uint32_t seed = (uint32_t)(nowSeconds() * 1000.0);
+	std::fprintf(stderr, "[kiss-shot] bot thinking level %d\n", level);
+	botDone_ = false;
+	botPhase_ = BotPhase::Thinking;
+	botPhaseStart_ = nowSeconds();
+	// The thread works on its own copy of the game, so the UI never shares state with it.
+	botThread_ = std::thread([this, copy = game_, level, seed]() {
+		const double t0 = nowSeconds();
+		botResult_ = chooseShot(copy, level, seed);
+		std::fprintf(stderr, "[kiss-shot] bot shot %s after %.0f ms\n", botResult_.serialize().c_str(),
+		             (nowSeconds() - t0) * 1000.0);
+		botDone_.store(true, std::memory_order_release);
+	});
+}
+
+double smooth(double t)
+{
+	t = std::clamp(t, 0.0, 1.0);
+	return t * t * (3 - 2 * t);
+}
+
+// Drives the computer's turn: think, then show the aim like a human would, then shoot.
+void App::botTick(double now)
+{
+	if (screen_ != Screen::Play || !botTurn() || game_.shotInProgress()) return;
+	constexpr double kPause = 0.4, kPlace = 0.5, kRotate = 0.8, kSpin = 0.4, kPower = 0.5;
+	auto phaseDone = [&](double length) { return now - botPhaseStart_ >= length; };
+	auto next = [&](BotPhase p) {
+		botPhase_ = p;
+		botPhaseStart_ = now;
+	};
+	const Shot &s = botResult_;
+	const double t = now - botPhaseStart_;
+	switch (botPhase_) {
+	case BotPhase::Idle:
+		startBotThinking();
+		break;
+	case BotPhase::Thinking:
+		if (!botDone_.load(std::memory_order_acquire)) break;
+		joinBot();
+		botAimFrom_ = aim_;
+		botPlaceFrom_ = place_;
+		next(BotPhase::Pause);
+		break;
+	case BotPhase::Pause:
+		if (phaseDone(kPause)) next(s.placeCue && game_.ballInHand ? BotPhase::Place : BotPhase::Rotate);
+		break;
+	case BotPhase::Place:
+		place_ = botPlaceFrom_ + (s.cuePos - botPlaceFrom_) * smooth(t / kPlace);
+		if (phaseDone(kPlace)) {
+			place_ = s.cuePos;
+			next(BotPhase::Rotate);
+		}
+		break;
+	case BotPhase::Rotate: {
+		// The shortest way round to the chosen angle.
+		const double delta = std::remainder(s.angle - botAimFrom_, 2 * kPi);
+		aim_ = botAimFrom_ + delta * smooth(t / kRotate);
+		if (phaseDone(kRotate)) {
+			aim_ = s.angle;
+			next(BotPhase::Spin);
+		}
+		break;
+	}
+	case BotPhase::Spin:
+		spinX_ = s.spinX * smooth(t / kSpin);
+		spinY_ = s.spinY * smooth(t / kSpin);
+		if (phaseDone(kSpin)) {
+			spinX_ = s.spinX;
+			spinY_ = s.spinY;
+			next(BotPhase::Power);
+		}
+		break;
+	case BotPhase::Power:
+		power_ = s.power * smooth(t / kPower);
+		if (phaseDone(kPower)) {
+			power_ = s.power;
+			shoot();
+			power_ = 0;
+			botPhase_ = BotPhase::Idle;
+		}
+		break;
+	}
 }
 
 Vec2 App::cuePos() const { return game_.ballInHand ? place_ : game_.phys.balls[0].pos; }
@@ -383,7 +510,7 @@ void App::fingerDown(float x, float y)
 		if (now - overSince_ > 1.0) startGame();
 		return;
 	}
-	if (game_.shotInProgress()) return;
+	if (game_.shotInProgress() || botTurn()) return;
 	if (y >= L_.bottom.y) {
 		drag_ = Drag::Power;
 		powerStartX_ = x;
@@ -439,6 +566,9 @@ void App::shoot()
 	Shot s;
 	s.angle = aim_;
 	s.power = power_;
+	s.spinX = spinX_;
+	s.spinY = spinY_;
+	spinX_ = spinY_ = 0;
 	if (game_.ballInHand) {
 		s.placeCue = true;
 		s.cuePos = place_;
@@ -695,7 +825,8 @@ void App::drawHud()
 		if (active) p.roundedRect(r.x - 0.4f * u, r.y - 0.4f * u, r.w + 0.8f * u, r.h + 0.8f * u, 2.4f * u, theme_.accent);
 		p.roundedRect(r.x, r.y, r.w, r.h, 2 * u, active ? theme_.panelActive : theme_.panel);
 		char name[16];
-		std::snprintf(name, sizeof name, "PLAYER %d", pl + 1);
+		if (pl == 1 && botMode_) std::snprintf(name, sizeof name, "COMPUTER");
+		else std::snprintf(name, sizeof name, "PLAYER %d", pl + 1);
 		p.text(name, r.x + r.w / 2, r.y + 1.6f * u, 0.62f * u, active ? theme_.text : theme_.textDim, Align::Center);
 
 		const Group g = game_.group[pl];
@@ -771,16 +902,24 @@ void App::menuButton(const SDL_FRect &b, const char *label)
 	p.text(label, b.x + b.w / 2, b.y + b.h / 2 - 3.5f * px, px, theme_.text, Align::Center);
 }
 
-void App::drawBottom()
+void App::drawBottom(double now)
 {
 	Painter &p = *paint_;
 	const float u = L_.u;
 	// One short line; whose turn it is shows in the score panels.
-	const char *status = game_.over ? ""
+	std::string status = game_.over ? ""
 	                     : game_.shotInProgress() ? ""
+	                     : botTurn() ? (botPhase_ == BotPhase::Thinking || botPhase_ == BotPhase::Idle ? "THINKING" : "COMPUTER AIMS")
 	                     : game_.ballInHand ? "BALL IN HAND: DRAG THE CUE BALL"
 	                                        : "AIM ON THE TABLE, SWIPE THE BAR";
-	p.text(status, L_.w / 2.f, L_.bottom.y + 2.2f * u, 0.4f * u, theme_.textDim, Align::Center);
+	// The dots are drawn in a fixed-width slot so the text doesn't shift.
+	if (status == "THINKING") {
+		const float w = p.textWidth("THINKING...", 0.4f * u);
+		p.text(status + std::string((size_t)(1 + (int)(now * 3) % 3), '.'), L_.w / 2.f - w / 2, L_.bottom.y + 2.2f * u,
+		       0.4f * u, theme_.textDim, Align::Left);
+	} else {
+		p.text(status, L_.w / 2.f, L_.bottom.y + 2.2f * u, 0.4f * u, theme_.textDim, Align::Center);
+	}
 
 	const SDL_FRect &bar = L_.bar;
 	p.roundedRect(bar.x, bar.y, bar.w, bar.h, bar.h / 2, theme_.panel);
@@ -795,6 +934,16 @@ void App::drawBottom()
 	const float textTop = bar.y + bar.h / 2 - 1.4f * u;  // 7 pixels of 0.4u
 	if (drag_ == Drag::Power) p.text(pct, bar.x + bar.w / 2, textTop, 0.4f * u, theme_.text, Align::Center);
 	else p.text("POWER", bar.x + bar.w / 2, textTop, 0.4f * u, theme_.textDim, Align::Center);
+
+	// Spin control: the cue ball seen from the shooter, the red dot where the tip hits it.
+	const SDL_FPoint c = L_.spinCenter;
+	const float r = L_.spinRadius;
+	p.circle(c.x, c.y, r + 0.3f * u, theme_.panel);
+	p.circle(c.x, c.y, r, {246, 244, 236, 255});
+	const SDL_Color cross{150, 150, 150, 255};
+	p.line(c.x - r * 0.35f, c.y, c.x + r * 0.35f, c.y, std::max(1.f, 0.15f * u), cross);
+	p.line(c.x, c.y - r * 0.35f, c.x, c.y + r * 0.35f, std::max(1.f, 0.15f * u), cross);
+	p.circle(c.x + (float)spinX_ * r * 0.8f, c.y - (float)spinY_ * r * 0.8f, 0.9f * u, {200, 32, 44, 255});
 }
 
 void App::drawBanner(double now)
@@ -846,7 +995,7 @@ void App::draw(double now)
 		SDL_RenderSetClipRect(renderer_, nullptr);
 	}
 	drawHud();
-	drawBottom();
+	drawBottom(now);
 	drawBanner(now);
 	SDL_RenderPresent(renderer_);
 }
@@ -929,6 +1078,7 @@ void App::loop()
 			testShot_.clear();
 		}
 
+		botTick(now);
 		advance(dt);
 		draw(now);
 		++frames;
