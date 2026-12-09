@@ -16,7 +16,13 @@ cmake -S . -B build -G Ninja -DKS_SELFTEST=ON
 cmake --build build && ./build/ks-selftest && ./build/harbour-kiss-shot
 ```
 
-RPM: see `TECH_STACK.md`.
+RPM (BusyBox `xargs` breaks `brp-strip-static-archive`, hence the override):
+
+```sh
+rpmbuild -bb --define "_sourcedir $(pwd)/rpm" \
+  --define '__os_install_post /usr/lib/rpm/brp-compress; /usr/lib/rpm/brp-strip /usr/bin/strip' \
+  --define 'debug_package %{nil}' rpm/harbour-kiss-shot.spec
+```
 
 ## License
 
