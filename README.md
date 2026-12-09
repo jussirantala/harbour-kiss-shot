@@ -16,6 +16,13 @@ cmake -S . -B build -G Ninja -DKS_SELFTEST=ON
 cmake --build build && ./build/ks-selftest && ./build/harbour-kiss-shot
 ```
 
+`KS_TOURNAMENT=1 ./build/ks-selftest` plays more hard and expert games. To measure the computer
+levels against each other and against the first bot (`v1-easy`, `v1-normal`, `v1-hard`):
+
+```sh
+./build/ks-tournament 20 hard:v1-hard expert:hard   # games per match, then matches
+```
+
 RPM (BusyBox `xargs` breaks `brp-strip-static-archive`, hence the override):
 
 ```sh

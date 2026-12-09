@@ -28,6 +28,10 @@ option(KS_SELFTEST "Build the headless physics/rules self-test" OFF)
 if(KS_SELFTEST)
   add_executable(ks-selftest tests/selftest.cpp)
   target_link_libraries(ks-selftest PRIVATE kscore)
+  # Bot-vs-bot matches, also against the first bot; minutes per match, so not in ks-selftest.
+  add_executable(ks-tournament tests/tournament.cpp tests/bot_v1.cpp)
+  target_include_directories(ks-tournament PRIVATE tests)
+  target_link_libraries(ks-tournament PRIVATE kscore)
 endif()
 
 # Packaging install rules.
