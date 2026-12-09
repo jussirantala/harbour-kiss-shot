@@ -9,8 +9,11 @@
 
 namespace ks {
 
-// level: 0 = easy, 1 = normal, 2 = hard. Harder levels look at more shots and miss less.
-// `seed` makes the choice repeatable, which the self-test relies on.
+// level: 0 = easy, 1 = normal, 2 = hard. Harder levels look at more shots (hard also uses
+// side spin) and miss less. On the phone easy answers in milliseconds, normal within about
+// a second and hard within a few seconds; a deadline stops normal at 2 s and hard at 9 s.
+// `seed` makes the choice repeatable (unless that deadline cuts the search short), which the
+// self-test relies on.
 // Returns a shot takeShot() accepts, unless the game is already over.
 Shot chooseShot(const Game &g, int level, uint32_t seed);
 
