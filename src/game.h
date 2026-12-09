@@ -27,7 +27,13 @@ struct Shot {
 	Vec2 cuePos;
 	double angle = 0;  // radians, direction the cue ball travels
 	double power = 0;  // 0..1
+	// Cue tip offset, see Physics::strike: spinX side (+ = right english), spinY height
+	// (+ = follow, - = draw). Each in -1..1, the radius of the pair at most 1.
+	double spinX = 0;
+	double spinY = 0;
 
+	// "SHOT place x y angle power spinX spinY". parse() also accepts the older form without
+	// the two spin fields, which means a centre hit.
 	std::string serialize() const;
 	static bool parse(const std::string &text, Shot &out);
 };

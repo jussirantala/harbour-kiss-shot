@@ -1,6 +1,7 @@
 #include "bot.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <random>
 #include <vector>
@@ -13,13 +14,45 @@ namespace {
 // this cosine the ghost ball would be behind the object ball.
 constexpr double kMinCut = 0.35;
 
-// Difficulty: more shots simulated, more power levels to try, and a smaller aim error.
-// kSimCap is what bounds the thinking time on the phone; the aim candidates are tried
-// in the order buildCandidates() leaves them, most promising first.
-constexpr int kSimCap[3] = {18, 60, 150};
-constexpr int kPowerCount[3] = {1, 2, 3};
-constexpr double kPowers[3][3] = {{0.45, 0.45, 0.45}, {0.35, 0.60, 0.60}, {0.30, 0.50, 0.75}};
-constexpr double kSigmaDeg[3] = {1.5, 0.6, 0.15};
+struct SpinOption {
+	double x, y;  // Shot::spinX, spinY
+};
+
+// Difficulty: how many shots the level simulates and from which choices, and its aim error.
+//
+// A shot family is one candidate line at one power and spin, simulated at every throw offset:
+// each offset moves the ghost ball sideways by 2R tan(offset), turning the object ball's path
+// by about that angle, which makes up for throw (the ghost-ball aim ignores it). An offset is
+// rated together with its neighbours, (left + 2 self + right) / 4, so the bot aims at the
+// middle of the pocket rather than at a pot that only just drops; with one offset the rating
+// is the shot's own score.
+//
+// Stage one runs a centre-hit family for every candidate line and stage-one power. Stage
+// two takes the `refine` lines that potted best and runs families for every other spin and
+// stage-two power, which is where position play comes from. simCap (simulations) bounds the
+// work and keeps the choice repeatable; the deadline is only a safety net for a slow phone.
+struct LevelPlan {
+	int simCap;
+	double deadlineMs;
+	std::vector<double> stageOnePowers;
+	std::vector<double> stageTwoPowers;
+	std::vector<double> throwOffsetsDeg;  // ascending and symmetric around 0
+	std::vector<SpinOption> spins;        // the first is the centre hit stage one uses
+	int refine;
+	double sigmaDeg;
+};
+
+const LevelPlan &levelPlan(int level)
+{
+	static const LevelPlan plans[3] = {
+		{18, 1000, {0.45}, {}, {0}, {{0, 0}}, 0, 1.5},
+		{1500, 2000, {0.35, 0.60}, {0.35, 0.50, 0.65}, {-3, -1.5, 0, 1.5, 3}, {{0, 0}, {0, 0.5}, {0, -0.6}}, 5, 0.6},
+		{15000, 9000, {0.25, 0.40, 0.55, 0.75}, {0.25, 0.35, 0.45, 0.55, 0.65, 0.80}, {-4.5, -3, -1.5, 0, 1.5, 3, 4.5},
+		 {{0, 0}, {0, 0.5}, {0, -0.6}, {0.6, 0}, {-0.6, 0}, {0.45, 0.4}, {-0.45, 0.4}, {0.45, -0.45}, {-0.45, -0.45}},
+		 20, 0.15},
+	};
+	return plans[level];
+}
 
 // The balls `player` may legally hit first, from the groups in `g`.
 std::vector<int> legalTargets(const Game &g, int player)
@@ -87,8 +120,15 @@ double cutFrom(const Game &g, Vec2 cue, Vec2 ghost, Vec2 dir, int t, double *dis
 	return cut;
 }
 
+// Cheap ranking of a pot line, also used to rate position: a straight, short shot is best.
+double linePrior(double cut, double cueDist, double objDist)
+{
+	return cut * 2.0 - cueDist * 0.3 - objDist * 0.25;
+}
+
 struct Cand {
 	Vec2 cue;
+	Vec2 ghost;
 	double angle = 0;
 	double prior = 0; // cheap ranking: a straight, short shot comes first
 	bool place = false; // cue has to be placed here (ball in hand)
@@ -109,8 +149,8 @@ std::vector<Cand> buildCandidates(const Game &g)
 				double cueDist = 0;
 				const double cut = cutFrom(g, cue, ghost, dir, t, &cueDist);
 				if (cut < 0) return;
-				cands.push_back({cue, std::atan2(ghost.y - cue.y, ghost.x - cue.x),
-				                 cut * 2.0 - cueDist * 0.3 - objDist * 0.25, place});
+				cands.push_back({cue, ghost, std::atan2(ghost.y - cue.y, ghost.x - cue.x),
+				                 linePrior(cut, cueDist, objDist), place});
 			};
 			if (g.ballInHand) {
 				for (double back : {0.15, 0.30, 0.55}) {
@@ -127,22 +167,26 @@ std::vector<Cand> buildCandidates(const Game &g)
 }
 
 // Rough positional bonus: how many pot lines this player still has from where the cue
-// ball finished. Groups, not whose turn it is, so the count does not depend on the
-// turn having passed.
-int openLines(const Game &g, int player)
+// ball finished (up to five), and how easy the best of them is. Groups, not whose turn it
+// is, so the score does not depend on the turn having passed.
+double positionScore(const Game &g, int player)
 {
-	int n = 0;
-	if (g.over || !g.phys.balls[0].onTable) return n;
+	if (g.over || !g.phys.balls[0].onTable) return 0;
 	const Vec2 cue = g.phys.balls[0].pos;
+	int lines = 0;
+	double best = 0;
 	for (int t : legalTargets(g, player)) {
 		for (const Pocket &pk : tableGeometry().pockets) {
 			Vec2 ghost, dir;
 			if (!ghostBall(g, t, pk, ghost, dir)) continue;
-			if (cutFrom(g, cue, ghost, dir, t, nullptr) < 0) continue;
-			if (++n >= 5) return n;
+			double cueDist = 0;
+			const double cut = cutFrom(g, cue, ghost, dir, t, &cueDist);
+			if (cut < 0) continue;
+			++lines;
+			best = std::max(best, linePrior(cut, cueDist, (pk.center - g.phys.balls[t].pos).len()));
 		}
 	}
-	return n;
+	return 6.0 * std::min(lines, 5) + 4.0 * best;
 }
 
 // Plays the shot out on a copy and scores the result. The scale is set so a win or a loss
@@ -168,7 +212,7 @@ double simScore(const Game &base, const Shot &shot, int me)
 		}
 	}
 	if (own > 0) s += 100.0 * own;
-	s += 6.0 * openLines(g, me);
+	s += positionScore(g, me);
 	return s;
 }
 
@@ -241,7 +285,10 @@ Shot breakShot(const Game &g, int level)
 
 Shot chooseShot(const Game &g, int level, uint32_t seed)
 {
+	using clock = std::chrono::steady_clock;
+	const auto start = clock::now();
 	level = std::clamp(level, 0, 2);
+	const LevelPlan &plan = levelPlan(level);
 	if (g.over) return {};
 	std::mt19937 rng(seed);
 	Shot chosen;
@@ -250,29 +297,81 @@ Shot chooseShot(const Game &g, int level, uint32_t seed)
 	} else {
 		double bestScore = -1e5;
 		int sims = 0;
-		for (const Cand &c : buildCandidates(g)) {
-			if (sims >= kSimCap[level]) break;
-			for (int p = 0; p < kPowerCount[level] && sims < kSimCap[level]; ++p) {
-				Shot s;
+		const auto outOfBudget = [&] {
+			return sims >= plan.simCap ||
+			       std::chrono::duration<double, std::milli>(clock::now() - start).count() > plan.deadlineMs;
+		};
+		// Offsets to rate, centre first so ties keep the plain ghost-ball aim; the outermost
+		// ones only serve as neighbours.
+		const std::vector<double> &offsets = plan.throwOffsetsDeg;
+		const int n = (int)offsets.size();
+		std::vector<int> rated;
+		for (int k = n >= 3 ? 1 : 0; k < (n >= 3 ? n - 1 : n); ++k) rated.push_back(k);
+		std::stable_sort(rated.begin(), rated.end(),
+		                 [&](int a, int b) { return std::fabs(offsets[a]) < std::fabs(offsets[b]); });
+
+		std::vector<Shot> shots(n);
+		std::vector<double> scores(n);
+		// Runs one family and returns its best rating; keeps the best shot overall in `chosen`.
+		const auto family = [&](const Cand &c, double power, SpinOption spin) {
+			for (int k = 0; k < n; ++k) {
+				Shot &s = shots[k];
+				s = Shot{};
 				s.angle = c.angle;
-				s.power = kPowers[level][p];
+				if (offsets[k] != 0) {
+					const Vec2 side = (c.ghost - c.cue).norm().perp();
+					const Vec2 aimAt = c.ghost + side * (2 * kBallR * std::tan(offsets[k] * M_PI / 180.0));
+					s.angle = std::atan2(aimAt.y - c.cue.y, aimAt.x - c.cue.x);
+				}
+				s.power = power;
+				s.spinX = spin.x;
+				s.spinY = spin.y;
 				if (c.place) {
 					s.placeCue = true;
 					s.cuePos = c.cue;
 				}
-				const double score = simScore(g, s, g.current);
+				scores[k] = simScore(g, s, g.current);
 				++sims;
-				if (score > bestScore) {
-					bestScore = score;
-					chosen = s;
+			}
+			double best = -1e6;
+			for (int k : rated) {
+				const double r = n >= 3 ? (scores[k - 1] + 2 * scores[k] + scores[k + 1]) / 4 : scores[k];
+				best = std::max(best, r);
+				if (r > bestScore) {
+					bestScore = r;
+					chosen = shots[k];
 				}
 			}
+			return best;
+		};
+
+		// Stage one: a centre-hit family for every line and power.
+		struct Line {
+			size_t cand;
+			double rating;
+		};
+		std::vector<Line> potting;
+		const std::vector<Cand> cands = buildCandidates(g);
+		for (size_t c = 0; c < cands.size() && !outOfBudget(); ++c) {
+			double best = -1e6;
+			for (double power : plan.stageOnePowers)
+				if (!outOfBudget()) best = std::max(best, family(cands[c], power, plan.spins[0]));
+			if (best >= 50.0) potting.push_back({c, best});
 		}
+
+		// Stage two: the lines that potted best, with spin, for position.
+		std::stable_sort(potting.begin(), potting.end(), [](const Line &a, const Line &b) { return a.rating > b.rating; });
+		if ((int)potting.size() > plan.refine) potting.resize(plan.refine);
+		for (const Line &line : potting)
+			for (size_t k = 1; k < plan.spins.size(); ++k)
+				for (double power : plan.stageTwoPowers)
+					if (!outOfBudget()) family(cands[line.cand], power, plan.spins[k]);
+
 		if (bestScore <= -1e4) chosen = safeShot(g, rng);
 	}
 
 	// The level's aim error, and the reason easy loses more: the same shot, thrown off.
-	std::normal_distribution<> err(0.0, kSigmaDeg[level] * M_PI / 180.0);
+	std::normal_distribution<> err(0.0, plan.sigmaDeg * M_PI / 180.0);
 	chosen.angle += err(rng);
 	return chosen;
 }

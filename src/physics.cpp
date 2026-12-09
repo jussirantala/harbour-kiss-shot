@@ -7,14 +7,40 @@ namespace ks {
 
 namespace {
 
-// Tuned for a lively but readable game rather than tournament-cloth realism.
-constexpr double kRollDecel = 0.30;    // m/s^2, constant rolling resistance
-constexpr double kDrag = 0.12;         // 1/s, speed-proportional loss
-constexpr double kStopSpeed = 0.004;   // below this a ball is at rest
-constexpr double kBallRestitution = 0.95;
-constexpr double kCushionRestitution = 0.78;
-constexpr double kCushionFriction = 0.96;  // tangential speed kept per cushion hit
+// Cloth. Sliding friction acts against the slip of the contact point and changes both the
+// velocity and the spin until the ball rolls. Rolling loses speed to a constant rolling
+// resistance plus a speed-proportional cloth/air loss, tuned so the power curve keeps the
+// game's earlier feel. Spin about the vertical axis has its own, slower friction.
+constexpr double kGravity = 9.81;
+constexpr double kSlideFriction = 0.2;        // mu_s, ball on cloth while sliding
+constexpr double kRollDecel = 0.16;           // m/s^2 (mu_r ~ 0.016)
+constexpr double kRollDrag = 0.12;            // 1/s, speed-proportional rolling loss
+constexpr double kSpinFriction = 0.044;       // mu_sp: d(omega_z)/dt = 5 mu_sp g / (2 R)
+constexpr double kStopSpeed = 0.004;          // below this a rolling ball is at rest
+constexpr double kSlipEpsilon = 1e-9;         // m/s; below this a ball counts as rolling
 constexpr double kMaxSpeed = 9.0;
+
+// Ball against ball: normal restitution, and the friction between the balls that throws
+// the object ball and trades spin. Friction falls with the slip speed (fit by Alciatore,
+// "Throw" TP A.14: mu = a + b exp(-c v)), about 0.06 on average.
+constexpr double kBallRestitution = 0.94;
+constexpr double kBallFrictionA = 9.951e-3;
+constexpr double kBallFrictionB = 0.108;
+constexpr double kBallFrictionC = 1.088;
+
+// Cushion (after Han 2005): the nose touches the ball above its centre, at the WPA height of
+// 63.5% of the ball diameter, so the contact normal tilts down by theta with
+// sin(theta) = h / R - 1. Restitution along that normal falls with the impact speed;
+// friction at the nose turns spin into rebound angle (running and check english).
+constexpr double kCushionNoseHeight = 0.635 * 2 * kBallR;
+constexpr double kCushionFriction = 0.2;
+constexpr double kCushionRestitutionSlow = 0.98;  // at zero normal speed
+constexpr double kCushionRestitutionPerMps = 0.04;  // lost per m/s of normal speed
+constexpr double kCushionRestitutionMin = 0.80;
+
+// Solid sphere: I = 2/5 m R^2, so an impulse P (per unit mass) at arm r changes the spin by
+// r x P * 5 / (2 R^2).
+constexpr double kSpinPerImpulse = 5.0 / (2.0 * kBallR * kBallR);
 
 // Corner pocket mouth: each cushion stops this far from the corner.
 constexpr double kCornerMouth = 0.090;
@@ -67,23 +93,154 @@ const TableGeometry &tableGeometry()
 	return geometry;
 }
 
+namespace {
+
+const Vec3 kUp{0, 0, -1};
+
+// Ball on cloth for dt: slides until the contact point stops slipping (switching to rolling
+// at the exact moment inside the step), then rolls. Spin about the vertical is handled apart.
+void moveOnCloth(Ball &b, double dt)
+{
+	const Vec2 u = clothSlip(b);
+	const double slip = u.len();
+	if (slip > kSlipEpsilon) {
+		// Friction a = -mu_s g u/|u| on the centre; its torque about the centre changes omega
+		// by (5 / 2R) (-a.y, a.x) per second, so the slip shrinks at 7/2 mu_s g along u.
+		const double decel = kSlideFriction * kGravity;
+		const double rollAfter = slip / (3.5 * decel);
+		const double ts = std::min(dt, rollAfter);
+		const Vec2 acc = u * (-decel / slip);
+		b.pos += b.vel * ts + acc * (0.5 * ts * ts);
+		b.vel += acc * ts;
+		if (rollAfter > dt) {
+			b.omega.x -= 2.5 / kBallR * acc.y * ts;
+			b.omega.y += 2.5 / kBallR * acc.x * ts;
+			return;
+		}
+		dt -= ts;
+	}
+	const double v = b.vel.len();
+	const double nv = v - (kRollDecel + kRollDrag * v) * dt;
+	if (nv <= kStopSpeed) {
+		b.vel = {};
+		b.omega.x = b.omega.y = 0;
+		return;
+	}
+	b.pos += b.vel * ((v + nv) * 0.5 / v * dt);
+	b.vel = b.vel * (nv / v);
+	b.omega.x = b.vel.y / kBallR;
+	b.omega.y = -b.vel.x / kBallR;
+}
+
+// Ball a hits ball b along unit normal n (a to b), closing at `approach` > 0. The normal
+// impulse has restitution kBallRestitution; friction between the surfaces opposes their
+// relative slip at the contact (cut and sidespin both slip sideways, follow and draw slip
+// vertically), capped by mu times the normal impulse and by the impulse that stops the slip
+// (7 per unit impulse: 1 + 5/2 for each ball).
+void collideBalls(Ball &a, Ball &b, Vec2 n, double approach)
+{
+	const double jn = (1 + kBallRestitution) * 0.5 * approach;
+	const Vec3 n3(n);
+	const Vec3 rel = Vec3(a.vel - b.vel) + (a.omega + b.omega).cross(n3) * kBallR;
+	const Vec3 relT = rel - n3 * rel.dot(n3);
+	const double slip = relT.len();
+	if (slip > kSlipEpsilon) {
+		const double mu = kBallFrictionA + kBallFrictionB * std::exp(-kBallFrictionC * slip);
+		const double jt = std::min(mu * jn, slip / 7.0);
+		const Vec3 p = relT * (-jt / slip);  // on a; b gets -p at the opposite arm
+		a.vel += p.xy();
+		b.vel -= p.xy();
+		const Vec3 dw = n3.cross(p) * (kBallR * kSpinPerImpulse);
+		a.omega += dw;
+		b.omega += dw;
+	}
+	a.vel -= n * jn;
+	b.vel += n * jn;
+}
+
+// Ball hits a cushion whose outward normal (toward the ball) is n, simplified after Han 2005.
+// Local frame: X into the cushion, Y along it, Z up. The nose touches the ball at
+// r = R (cos t, 0, sin t). The normal impulse (1 + e) X.v cos t acts along -r, and its vertical
+// part goes into the slate. The friction impulse in the contact plane, along
+// e1 = (sin t, 0, -cos t) and e2 = Y, stops the contact slip (2/7 of it) unless that needs more
+// than mu times the normal impulse. Only its horizontal part moves the ball; all of it spins it.
+void collideCushion(Ball &b, Vec2 n)
+{
+	constexpr double sinT = kCushionNoseHeight / kBallR - 1;
+	const double cosT = std::sqrt(1 - sinT * sinT);
+	const Vec2 X = -n, Y = n.perp();
+	const double vx = b.vel.dot(X), vy = b.vel.dot(Y);
+	const double wx = b.omega.x * X.x + b.omega.y * X.y;
+	const double wy = b.omega.x * Y.x + b.omega.y * Y.y;
+	const double wz = -b.omega.z;  // local Z is up, table z is down
+
+	const double e = std::clamp(kCushionRestitutionSlow - kCushionRestitutionPerMps * vx, kCushionRestitutionMin,
+	                            kCushionRestitutionSlow);
+	const double pn = (1 + e) * vx * cosT;
+	const double s1 = vx * sinT + kBallR * wy;
+	const double s2 = vy + kBallR * (wz * cosT - wx * sinT);
+	double f1 = -s1 * (2.0 / 7.0), f2 = -s2 * (2.0 / 7.0);
+	const double f = std::sqrt(f1 * f1 + f2 * f2), fMax = kCushionFriction * pn;
+	if (f > fMax) {
+		f1 *= fMax / f;
+		f2 *= fMax / f;
+	}
+
+	const double dvx = -pn * cosT + f1 * sinT, dvy = f2;
+	const double k = 2.5 / kBallR;  // r x e1 = R Y, r x e2 = R (-sin t, 0, cos t)
+	const double dwx = -k * f2 * sinT, dwy = k * f1, dwz = k * f2 * cosT;
+	b.vel += X * dvx + Y * dvy;
+	b.omega.x += X.x * dwx + Y.x * dwy;
+	b.omega.y += X.y * dwx + Y.y * dwy;
+	b.omega.z -= dwz;
+}
+
+// Every cushion segment and pocket lies within this distance of the table edge (corner pockets
+// reach 0.05 m in, cushion contact kBallR), so a ball further inside touches none of them.
+constexpr double kEdgeBand = 0.06;
+
+} // namespace
+
+Vec2 clothSlip(const Ball &b)
+{
+	// Contact point at -R up = (0, 0, R) from the centre: u = v + omega x (0, 0, R).
+	return {b.vel.x + kBallR * b.omega.y, b.vel.y - kBallR * b.omega.x};
+}
+
+void Physics::strike(int ball, double angle, double speed, double spinX, double spinY)
+{
+	Ball &b = balls[ball];
+	const double r = std::sqrt(spinX * spinX + spinY * spinY);
+	if (r > 1) {
+		spinX /= r;
+		spinY /= r;
+	}
+	const Vec2 d{std::cos(angle), std::sin(angle)};
+	const Vec3 dir(d), right(d.perp());  // perp() is the shooter's right with y down the screen
+	const double side = spinX * kMaxTipOffset * kBallR, height = spinY * kMaxTipOffset * kBallR;
+	const Vec3 arm = right * side + kUp * height - dir * std::sqrt(kBallR * kBallR - side * side - height * height);
+	b.vel = d * speed;
+	b.omega = arm.cross(dir * speed) * kSpinPerImpulse;
+}
+
 void Physics::step(std::vector<PhysicsEvent> &events)
 {
 	const double dt = kStep;
 	const TableGeometry &g = tableGeometry();
+	// Balls that travel or slide this step; resting ones skip the pair, cushion and pocket tests
+	// unless something hits or pushes them.
+	std::array<bool, kBallCount> active{};
 
-	// Friction and movement.
-	for (Ball &b : balls) {
+	for (int i = 0; i < kBallCount; ++i) {
+		Ball &b = balls[i];
 		if (!b.onTable) continue;
-		const double v = b.vel.len();
-		if (v <= 0) continue;
-		const double dv = (kRollDecel + kDrag * v) * dt;
-		if (v - dv <= kStopSpeed) {
-			b.vel = {};
-			continue;
+		if (b.omega.z != 0) {
+			const double dw = 2.5 * kSpinFriction * kGravity / kBallR * dt;
+			b.omega.z = std::fabs(b.omega.z) <= dw ? 0 : b.omega.z - std::copysign(dw, b.omega.z);
 		}
-		b.vel = b.vel * ((v - dv) / v);
-		b.pos += b.vel * dt;
+		if (b.vel.x == 0 && b.vel.y == 0 && b.omega.x == 0 && b.omega.y == 0) continue;
+		active[i] = true;
+		moveOnCloth(b, dt);
 	}
 
 	// Ball against ball.
@@ -92,6 +249,7 @@ void Physics::step(std::vector<PhysicsEvent> &events)
 		Ball &a = balls[i];
 		if (!a.onTable) continue;
 		for (int j = i + 1; j < kBallCount; ++j) {
+			if (!active[i] && !active[j]) continue;
 			Ball &b = balls[j];
 			if (!b.onTable) continue;
 			const Vec2 d = b.pos - a.pos;
@@ -101,75 +259,83 @@ void Physics::step(std::vector<PhysicsEvent> &events)
 			const Vec2 n = d * (1.0 / dist);
 			const double approach = (a.vel - b.vel).dot(n);
 			if (approach > 0) {
-				const double impulse = (1 + kBallRestitution) * 0.5 * approach;
-				a.vel -= n * impulse;
-				b.vel += n * impulse;
+				collideBalls(a, b, n, approach);
 				events.push_back({EventType::BallBall, i, j, approach});
 			}
 			const double push = (minDist - dist) * 0.5;
 			a.pos -= n * push;
 			b.pos += n * push;
+			active[i] = active[j] = true;
 		}
 	}
 
 	// Cushions, then pockets.
 	for (int i = 0; i < kBallCount; ++i) {
 		Ball &b = balls[i];
-		if (!b.onTable) continue;
-		for (const Segment &s : g.segments) {
-			const Vec2 c = closestOnSegment(b.pos, s.a, s.b);
-			const Vec2 d = b.pos - c;
-			const double dist2 = d.len2();
-			if (dist2 >= kBallR * kBallR) continue;
-			Vec2 n;
-			if (dist2 > 1e-14) {
-				n = d * (1.0 / std::sqrt(dist2));
-			} else {
-				n = (s.b - s.a).perp().norm();
+		if (!b.onTable || !active[i]) continue;
+		if (b.pos.x < kEdgeBand || b.pos.x > kTableW - kEdgeBand || b.pos.y < kEdgeBand ||
+		    b.pos.y > kTableL - kEdgeBand) {
+			for (const Segment &s : g.segments) {
+				const Vec2 c = closestOnSegment(b.pos, s.a, s.b);
+				const Vec2 d = b.pos - c;
+				const double dist2 = d.len2();
+				if (dist2 >= kBallR * kBallR) continue;
+				Vec2 n;
+				if (dist2 > 1e-14) {
+					n = d * (1.0 / std::sqrt(dist2));
+				} else {
+					n = (s.b - s.a).perp().norm();
+				}
+				const double vn = b.vel.dot(n);
+				if (vn < 0) {
+					collideCushion(b, n);
+					events.push_back({EventType::Cushion, i, -1, -vn});
+				}
+				b.pos = c + n * kBallR;
 			}
-			const double vn = b.vel.dot(n);
-			if (vn < 0) {
-				const Vec2 vt = b.vel - n * vn;
-				b.vel = vt * kCushionFriction - n * (vn * kCushionRestitution);
-				events.push_back({EventType::Cushion, i, -1, -vn});
-			}
-			b.pos = c + n * kBallR;
-		}
 
-		int pocket = -1;
-		for (int p = 0; p < (int)g.pockets.size(); ++p) {
-			if ((b.pos - g.pockets[p].center).len2() < g.pockets[p].radius * g.pockets[p].radius) {
-				pocket = p;
-				break;
-			}
-		}
-		// Safety net: a ball that somehow got behind a cushion drops into the nearest pocket.
-		const double m = 0.12;
-		if (pocket < 0 && (b.pos.x < -m || b.pos.x > kTableW + m || b.pos.y < -m || b.pos.y > kTableL + m)) {
-			double best = 1e9;
+			int pocket = -1;
 			for (int p = 0; p < (int)g.pockets.size(); ++p) {
-				const double d2 = (b.pos - g.pockets[p].center).len2();
-				if (d2 < best) { best = d2; pocket = p; }
+				if ((b.pos - g.pockets[p].center).len2() < g.pockets[p].radius * g.pockets[p].radius) {
+					pocket = p;
+					break;
+				}
+			}
+			// Safety net: a ball that somehow got behind a cushion drops into the nearest pocket.
+			const double m = 0.12;
+			if (pocket < 0 && (b.pos.x < -m || b.pos.x > kTableW + m || b.pos.y < -m || b.pos.y > kTableL + m)) {
+				double best = 1e9;
+				for (int p = 0; p < (int)g.pockets.size(); ++p) {
+					const double d2 = (b.pos - g.pockets[p].center).len2();
+					if (d2 < best) { best = d2; pocket = p; }
+				}
+			}
+			if (pocket >= 0) {
+				events.push_back({EventType::Pocket, i, pocket, b.vel.len()});
+				b.onTable = false;
+				b.vel = {};
+				b.omega = {};
+				b.pos = g.pockets[pocket].center;
+				continue;
 			}
 		}
-		if (pocket >= 0) {
-			events.push_back({EventType::Pocket, i, pocket, b.vel.len()});
-			b.onTable = false;
-			b.vel = {};
-			b.pos = g.pockets[pocket].center;
-		}
 
-		const double v = b.vel.len();
-		if (v > kMaxSpeed) b.vel = b.vel * (kMaxSpeed / v);
+		const double v2 = b.vel.len2();
+		if (v2 > kMaxSpeed * kMaxSpeed) b.vel = b.vel * (kMaxSpeed / std::sqrt(v2));
 	}
 }
 
 bool Physics::moving() const
 {
 	for (const Ball &b : balls) {
-		if (b.onTable && (b.vel.x != 0 || b.vel.y != 0)) return true;
+		if (b.onTable && (b.vel.x != 0 || b.vel.y != 0 || b.omega.x != 0 || b.omega.y != 0)) return true;
 	}
 	return false;
+}
+
+void Physics::clearResidualSpin()
+{
+	for (Ball &b : balls) b.omega = {};
 }
 
 double Physics::runToRest(std::vector<PhysicsEvent> &events, double maxTime)
