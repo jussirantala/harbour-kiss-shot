@@ -2,6 +2,9 @@
 
 Native pool game. Target: Jolla phone, Sailfish OS 5.2, aarch64 (MediaTek mt6858, Mali GPU via libhybris).
 
+Package, binary and repo name: `harbour-kiss-shot`. The online relay server lives in a separate
+repo, `harbour-kiss-shot-server`.
+
 ## Recommendation: C++20 on plain SDL2, with the GPU used through SDL's renderer
 
 | Layer | Choice | Why |
@@ -33,6 +36,40 @@ installed on the phone.
   for events instead, so it doesn't drain the battery as a cover.
 - **Launch:** start through `invoker --type=generic` like other Sailfish apps, with no sailjail
   sandbox (`Sandboxing=Disabled`), which means no permission prompt.
+
+## Online multiplayer (second step, after the first version)
+
+The first version is two players on one phone. Online play comes later, but the game is
+designed for it from the start:
+
+- **Shots and game state are serialisable messages.** The game logic only acts on a `Shot`
+  (optional cue-ball placement, aim angle, power) and can export/import the full table state
+  (ball positions, potted balls, whose turn, groups, fouls). Local play goes through the same
+  path, so online play only adds a transport.
+- **Turn-based sync:** the shooter sends the `Shot`; both phones simulate it; when the balls
+  stop, the shooter sends the resulting table state, which the other phone adopts. Small
+  floating-point differences between devices can therefore never accumulate.
+- **Transport: WebSocket over TLS to a relay server**, not WebRTC. Both phones connect out to
+  the server, so NAT and carrier-grade NAT don't matter. The relay forwards messages between
+  the two players in a room. Rooms are joined with a short code (e.g. `KISS-4821`).
+- **Client library: libcurl's WebSocket API** (libcurl 8.20 and its headers are already on the
+  phone), so no new dependency. Networking runs on its own thread and talks to the game
+  through a small message queue (still no `thread_local`).
+- **WebRTC stays possible later** (libdatachannel) behind the same transport interface, but
+  brings no benefit for a turn-based game: a TURN relay would still be needed for phones on
+  mobile data.
+
+### Server address is user-configurable
+
+- A **Settings** screen in the game lets the user change the server address
+  (e.g. `wss://example.org/kiss-shot`).
+- Stored in `~/.config/harbour-kiss-shot/settings.ini` (plain `key=value`, written by the game).
+- Text is entered with an **in-game keyboard** drawn with the pixel font (letters, digits and
+  URL characters), so the game doesn't depend on Maliit. FiTerm's Maliit D-Bus bridge is the
+  fallback if the in-game keyboard turns out to be too clumsy.
+- The game validates the address (`ws://` or `wss://`), offers a **Test connection** button, and
+  has a **Reset to default** option. The default address is decided when the server is
+  deployed.
 
 ## Alternatives considered (not recommended)
 
