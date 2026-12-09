@@ -8,9 +8,12 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 # Physics and rules: no SDL, shared by the game and the headless self-test.
+# The bot searches on several threads.
+find_package(Threads REQUIRED)
 add_library(kscore STATIC src/physics.cpp src/game.cpp src/bot.cpp)
 target_include_directories(kscore PUBLIC src)
 target_compile_options(kscore PRIVATE -Wall -Wextra)
+target_link_libraries(kscore PUBLIC Threads::Threads)
 
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(SDL2 REQUIRED IMPORTED_TARGET sdl2)
@@ -29,6 +32,10 @@ if(KS_SELFTEST)
   add_executable(ks-soundcheck tools/soundcheck.cpp src/audio.cpp)
   target_include_directories(ks-soundcheck PRIVATE src)
   target_link_libraries(ks-soundcheck PRIVATE PkgConfig::SDL2)
+  # Bot-vs-bot matches, also against the first bot; minutes per match, so not in ks-selftest.
+  add_executable(ks-tournament tests/tournament.cpp tests/bot_v1.cpp)
+  target_include_directories(ks-tournament PRIVATE tests)
+  target_link_libraries(ks-tournament PRIVATE kscore)
 endif()
 
 # Packaging install rules.
