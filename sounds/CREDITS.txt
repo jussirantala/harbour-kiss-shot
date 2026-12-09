@@ -1,0 +1,53 @@
+Kiss Shot - sound effect credits
+================================
+
+The sound effects are short excerpts of recordings of real pool/billiard balls, cut from the
+sources below (all hosted on freesound.org; the 128 kbps preview of each sound was used).
+They were trimmed, filtered where noted, normalised, faded out and converted to mono 16-bit
+44.1 kHz WAV by tools/make-sounds.py in the source repository (which lists the exact cut
+points). These files are licensed by their authors as stated here, not under the game's
+PolyForm Noncommercial licence.
+
+CC0 1.0 (public domain dedication, https://creativecommons.org/publicdomain/zero/1.0/)
+  click1.wav, click2.wav, cushion1.wav
+      "Billiard Ball percussive hits.wav" by Cymeon
+      https://freesound.org/people/Cymeon/sounds/245397/
+      (cushion1: low end kept, no other change than the cut)
+  click3.wav
+      "billiard ball clack" by Za-Games
+      https://freesound.org/people/Za-Games/sounds/539854/
+  click4.wav, cushion3.wav
+      "Pool_Table_Ball_Hit.WAV" by AmberdeMeillon
+      https://freesound.org/people/AmberdeMeillon/sounds/443067/
+      (cushion3: low-pass filtered at 1.4 kHz)
+  click7.wav
+      "Billiards.wav" by 13FPanska_Marval_Lukas
+      https://freesound.org/people/13FPanska_Marval_Lukas/sounds/379327/
+  pocket5.wav
+      "B_1 pool ball falling.wav" by Yarmonics
+      https://freesound.org/people/Yarmonics/sounds/441857/
+  break1.wav
+      "Pool Break" by LewisEmmott5
+      https://freesound.org/people/LewisEmmott5/sounds/732672/
+  break2.wav
+      "pool_break.wav" by reg7783
+      https://freesound.org/people/reg7783/sounds/204187/
+
+CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)
+  cue1.wav - cue4.wav
+      "SPRTIndor_Billiard Cue Ball Strike 01_KVV AUDIO_FREE" by KVV_Audio (KVV Audio)
+      https://freesound.org/people/KVV_Audio/sounds/830221/
+      (four strikes cut to 60 ms, high-pass filtered at 60 Hz)
+  pocket1.wav - pocket4.wav
+      "SPRTIndor-BILLIARDS_Dropping Ball In Pocket 01_KVV AUDIO_FREE" by KVV_Audio (KVV Audio)
+      https://freesound.org/people/KVV_Audio/sounds/851090/
+      (four drops cut to 0.95 s, high-pass filtered at 60 Hz)
+
+CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/)
+  click5.wav
+      "Pool Ball Hit 2.wav" by kelsey_w
+      https://freesound.org/people/kelsey_w/sounds/467048/
+  click6.wav, cushion2.wav
+      "Pool Ball Hit 3.wav" by kelsey_w
+      https://freesound.org/people/kelsey_w/sounds/467053/
+      (cushion2: low-pass filtered at 1.4 kHz)

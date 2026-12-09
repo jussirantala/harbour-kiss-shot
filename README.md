@@ -24,6 +24,11 @@ rpmbuild -bb --nodeps --define "_sourcedir $(pwd)/rpm" \
   --define 'debug_package %{nil}' rpm/harbour-kiss-shot.spec
 ```
 
+## Sounds
+
+The sound effects are recordings of real billiard balls by other authors, under CC0 or
+CC BY licences; see [sounds/CREDITS.txt](sounds/CREDITS.txt).
+
 ## License
 
 [PolyForm Noncommercial 1.0.0](LICENSE.md). Free for noncommercial use.
