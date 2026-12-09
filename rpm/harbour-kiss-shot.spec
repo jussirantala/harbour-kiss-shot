@@ -16,6 +16,8 @@ Kiss Shot is a plain SDL2 arcade game.
 # On the phone cmake is pip-installed to ~/.local/bin; elsewhere use the system one.
 CMAKE=$(command -v cmake || echo $HOME/.local/bin/cmake)
 if command -v ninja >/dev/null 2>&1; then GEN=Ninja; else GEN="Unix Makefiles"; fi
+# A fresh build tree each time: ~/rpmbuild/BUILD is shared between checkouts.
+rm -rf build
 "$CMAKE" -S %{_sourcedir}/.. -B build -G "$GEN" \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_INSTALL_PREFIX=%{_prefix} \
