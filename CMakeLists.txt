@@ -8,7 +8,7 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 # Physics and rules: no SDL, shared by the game and the headless self-test.
-add_library(kscore STATIC src/physics.cpp src/game.cpp)
+add_library(kscore STATIC src/physics.cpp src/game.cpp src/bot.cpp)
 target_include_directories(kscore PUBLIC src)
 target_compile_options(kscore PRIVATE -Wall -Wextra)
 

@@ -2,7 +2,10 @@
 // ./ks-selftest; exits non-zero on failure.
 
 #include "game.h"
+#include "bot.h"
 
+#include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <random>
@@ -221,6 +224,72 @@ static void testFuzz()
 	CHECK(finished > 0, "no fuzz game finished");
 }
 
+// Bot-vs-bot games: the computer opponent has to return a shot the rules accept, finish
+// every game inside the shot cap, think fast enough for the phone and foul less the
+// harder it plays. `pots` counts object balls pocketed, so pot rate is pots/shots.
+struct BotRun {
+	int level = 0, games = 0, finished = 0, shots = 0, pots = 0, fouls = 0, thinks = 0;
+	double thinkSum = 0, thinkMax = 0;
+};
+
+static BotRun runBotGames(int level, int games, int shotCap, uint32_t seed)
+{
+	using clock = std::chrono::steady_clock;
+	BotRun r;
+	r.level = level;
+	std::mt19937 rng(seed);
+	std::vector<PhysicsEvent> ev;
+	for (r.games = 0; r.games < games; ++r.games) {
+		Game g;
+		g.newGame(rng());
+		for (int n = 0; n < shotCap && !g.over; ++n) {
+			const auto t0 = clock::now();
+			const Shot s = chooseShot(g, level, rng());
+			const double ms = std::chrono::duration<double, std::milli>(clock::now() - t0).count();
+			r.thinkSum += ms;
+			++r.thinks;
+			if (ms > r.thinkMax) r.thinkMax = ms;
+			if (!g.takeShot(s)) {
+				CHECK(false, "level %d game %d shot %d rejected (%s)", level, r.games, n, g.message.c_str());
+				break;
+			}
+			++r.shots;
+			g.finishShot(ev);
+			for (const PhysicsEvent &e : ev)
+				if (e.type == EventType::Pocket && e.ball != 0) ++r.pots;
+			ev.clear();
+			if (g.message.find("FOUL:") != std::string::npos) ++r.fouls;
+			if (!tableSane(g, "bot game")) break;
+		}
+		r.finished += g.over ? 1 : 0;
+	}
+	std::printf("bot level %d: %d games, %d finished, %.1f shots/game, pot rate %.3f, %.2f "
+	            "fouls/game, think %.1f ms avg, %.1f ms max\n",
+	            level, r.games, r.finished, double(r.shots) / double(r.games),
+	            double(r.pots) / double(std::max(r.shots, 1)), double(r.fouls) / double(r.games),
+	            r.thinkSum / double(std::max(r.thinks, 1)), r.thinkMax);
+	return r;
+}
+
+static void testBot()
+{
+	const int perLevel = 10, shotCap = 200;
+	const BotRun easy = runBotGames(0, perLevel, shotCap, 0xE0ED);
+	const BotRun normal = runBotGames(1, perLevel, shotCap, 0x1E0ED);
+	const BotRun hard = runBotGames(2, perLevel, shotCap, 0x2E0ED);
+	for (const BotRun *r : {&easy, &normal, &hard})
+		CHECK(r->finished == r->games, "level %d: only %d of %d games finished in %d shots", r->level,
+		      r->finished, r->games, shotCap);
+	// The phone has to be able to think this fast; a frame is tens of milliseconds.
+	CHECK(easy.thinkMax < 1500.0 && normal.thinkMax < 1500.0 && hard.thinkMax < 1500.0,
+	      "thinking took %.0f ms (easy %.0f, normal %.0f, hard %.0f)",
+	      std::max(easy.thinkMax, std::max(normal.thinkMax, hard.thinkMax)), easy.thinkMax,
+	      normal.thinkMax, hard.thinkMax);
+	CHECK(hard.fouls < easy.fouls, "hard fouled %d times over %d games, easy %d", hard.fouls, hard.games,
+	      easy.fouls);
+	CHECK(hard.pots > 0 && easy.pots > 0, "no bot potted a single object ball");
+}
+
 int main()
 {
 	testBreak();
@@ -228,6 +297,7 @@ int main()
 	testPotAndTurn();
 	testDistances();
 	testFuzz();
+	testBot();
 	std::printf(failures ? "%d FAILURES\n" : "all checks passed\n", failures);
 	return failures ? 1 : 0;
 }
