@@ -39,7 +39,7 @@ alignas(64) thread_local volatile unsigned char ks_bionic_tls_reserve = 0;
 namespace ks {
 namespace {
 
-constexpr double kRailOuter = kCushionDepth + 0.065;  // cushion + wood, metres
+constexpr double kRailOuter = kCushionDepth + 0.075;  // cushion + wood, metres
 constexpr double kPi = 3.14159265358979323846;
 
 // The levels chooseShot() takes, easiest first. The menu and KS_AUTOSTART name them the
@@ -763,9 +763,13 @@ void App::drawTable()
 
 	// Pockets cut into the rails.
 	for (int i = 0; i < (int)g.pockets.size(); ++i) {
-		const SDL_FPoint c = L_.toScreen(g.pockets[i].center);
-		const float r = L_.px(i < 4 ? 0.066 : 0.060);
-		p.circle(c.x, c.y, r + L_.px(0.006), mix(theme_.woodDark, {0, 0, 0, 255}, 0.4f));
+		// About 2.1 ball widths at the corners and 1.9 at the sides, like real bar tables.
+		// Side holes sit back in the rail, just touching the cushion line.
+		Vec2 at = g.pockets[i].center;
+		if (i >= 4) at.x += at.x < 0 ? 0.002 : -0.002;
+		const SDL_FPoint c = L_.toScreen(at);
+		const float r = L_.px(i < 4 ? 0.060 : 0.054);
+		p.circle(c.x, c.y, r + L_.px(0.005), mix(theme_.woodDark, {0, 0, 0, 255}, 0.4f));
 		p.radialDisc(c.x, c.y, r, {0, 0, 0, 255}, theme_.pocket);
 	}
 

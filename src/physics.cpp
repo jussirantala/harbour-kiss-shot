@@ -43,9 +43,9 @@ constexpr double kCushionRestitutionMin = 0.80;
 constexpr double kSpinPerImpulse = 5.0 / (2.0 * kBallR * kBallR);
 
 // Corner pocket mouth: each cushion stops this far from the corner.
-constexpr double kCornerMouth = 0.090;
+constexpr double kCornerMouth = 0.082;  // 116 mm mouth (WPA 114-117 mm)
 // Side pocket: half of the opening along the long cushion.
-constexpr double kSideHalf = 0.068;
+constexpr double kSideHalf = 0.065;  // 130 mm mouth (WPA 127-130 mm)
 
 Vec2 closestOnSegment(Vec2 p, Vec2 a, Vec2 b)
 {
@@ -62,8 +62,8 @@ TableGeometry::TableGeometry()
 {
 	const double W = kTableW, L = kTableL, c = kCornerMouth, s = kSideHalf, d = kCushionDepth;
 	// Jaws angle back toward the pocket, so the cushion is longer at the back than at the nose.
-	const double cj = 0.028;  // corner jaw: sideways run over the cushion depth
-	const double sj = 0.012;  // side jaw
+	const double cj = 0.015;  // corner jaw: sideways run over the cushion depth
+	const double sj = 0.0065;  // side jaw
 
 	rails[0] = {{c, 0}, {W - c, 0}, {c - cj, -d}, {W - c + cj, -d}};                      // top
 	rails[1] = {{W, c}, {W, L / 2 - s}, {W + d, c - cj}, {W + d, L / 2 - s + sj}};        // right upper
@@ -72,13 +72,13 @@ TableGeometry::TableGeometry()
 	rails[4] = {{0, L - c}, {0, L / 2 + s}, {-d, L - c + cj}, {-d, L / 2 + s - sj}};      // left lower
 	rails[5] = {{0, L / 2 - s}, {0, c}, {-d, L / 2 - s + sj}, {-d, c - cj}};              // left upper
 
-	const double co = 0.022, cr = 0.072;
+	const double co = 0.020, cr = 0.0656;
 	pockets[0] = {{-co, -co}, cr};
 	pockets[1] = {{W + co, -co}, cr};
 	pockets[2] = {{-co, L + co}, cr};
 	pockets[3] = {{W + co, L + co}, cr};
-	pockets[4] = {{-0.050, L / 2}, 0.062};
-	pockets[5] = {{W + 0.050, L / 2}, 0.062};
+	pockets[4] = {{-0.048, L / 2}, 0.059};
+	pockets[5] = {{W + 0.048, L / 2}, 0.059};
 
 	for (const Rail &r : rails) {
 		segments.push_back({r.a, r.b});
