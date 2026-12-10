@@ -156,7 +156,7 @@ private:
 	std::array<Vec2, kBallCount> lastDraw_{};
 	std::vector<PhysicsEvent> events_;
 	double accum_ = 0;
-	std::string testShot_;
+	std::string testShot_, testSpin_;
 	double startTime_ = 0;
 	// The computer opponent; mode_ also decides the names of the players.
 	Mode mode_ = Mode::TwoPlayers;
@@ -1185,6 +1185,8 @@ void App::loop()
 		}
 	}
 	if (const char *t = std::getenv("KS_TEST_SHOT")) testShot_ = t;  // e.g. "SHOT 0 0 0 -1.5708 1"
+	// KS_TEST_SPIN="x y [angle]" sets the spin control (and aim) on the human's next turn, for screenshots.
+	if (const char *t = std::getenv("KS_TEST_SPIN")) testSpin_ = t;
 	const bool showFps = std::getenv("KS_FPS") != nullptr;
 
 	startTime_ = nowSeconds();
@@ -1233,6 +1235,17 @@ void App::loop()
 				audio_.play(Sound::Cue, 0.25f + 0.75f * (float)s.power);
 			}
 			testShot_.clear();
+		}
+
+		if (screen_ == Screen::Play && !testSpin_.empty() && testShot_.empty() && !botTurn() &&
+		    !game_.shotInProgress() && !game_.over) {
+			double sx = 0, sy = 0, a = aim_;
+			if (std::sscanf(testSpin_.c_str(), "%lf %lf %lf", &sx, &sy, &a) >= 2) {
+				spinX_ = sx;
+				spinY_ = sy;
+				aim_ = a;
+			}
+			testSpin_.clear();
 		}
 
 		botTick(now);
