@@ -62,8 +62,8 @@ TableGeometry::TableGeometry()
 {
 	const double W = kTableW, L = kTableL, c = kCornerMouth, s = kSideHalf, d = kCushionDepth;
 	// Jaws angle back toward the pocket, so the cushion is longer at the back than at the nose.
-	const double cj = 0.015;  // corner jaw: sideways run over the cushion depth
-	const double sj = 0.0065;  // side jaw
+	const double cj = 0.038;  // corner jaw: sideways run over the cushion depth (WPA 142 deg)
+	const double sj = 0.0075;  // side jaw (WPA 104 deg)
 
 	rails[0] = {{c, 0}, {W - c, 0}, {c - cj, -d}, {W - c + cj, -d}};                      // top
 	rails[1] = {{W, c}, {W, L / 2 - s}, {W + d, c - cj}, {W + d, L / 2 - s + sj}};        // right upper

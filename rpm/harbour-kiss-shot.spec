@@ -1,6 +1,6 @@
 Name:           harbour-kiss-shot
 Version:        0.1.1
-Release:        2
+Release:        3
 Summary:        8-ball pool against a friend or the computer
 URL:            https://github.com/jussirantala/harbour-kiss-shot
 License:        LicenseRef-PolyForm-Noncommercial-1.0.0

@@ -767,6 +767,24 @@ void App::drawTable()
 		// Side holes sit back in the rail, just touching the cushion line.
 		Vec2 at = g.pockets[i].center;
 		if (i >= 4) at.x += at.x < 0 ? 0.002 : -0.002;
+		// Corner holes sit right against the jaw ends, so the jaws lead into them.
+		else at = at * (0.012 / 0.020) + Vec2{at.x < 0 ? 0.0 : kTableW, at.y < 0 ? 0.0 : kTableL} * (1 - 0.012 / 0.020);
+		// Throat: cloth from the back of both jaws to the hole, so no wood shows between.
+		std::vector<SDL_FPoint> throat;
+		for (const Rail &r : g.rails) {
+			for (Vec2 j : {r.ja, r.jb})
+				if ((j - at).len() < 0.1) throat.push_back(L_.toScreen(j));
+		}
+		if (throat.size() == 2) {
+			const SDL_FPoint hc = L_.toScreen(at);
+			if (i >= 4) {
+				throat.push_back({hc.x, throat[1].y});
+				throat.push_back({hc.x, throat[0].y});
+			} else {
+				throat.push_back(hc);
+			}
+			p.polygon(throat, theme_.feltEdge);
+		}
 		const SDL_FPoint c = L_.toScreen(at);
 		const float r = L_.px(i < 4 ? 0.060 : 0.054);
 		p.circle(c.x, c.y, r + L_.px(0.005), mix(theme_.woodDark, {0, 0, 0, 255}, 0.4f));
