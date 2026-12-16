@@ -8,7 +8,6 @@ BuildRequires:  cmake
 BuildRequires:  pkgconfig(sdl2)
 BuildRequires:  pkgconfig(SDL2_ttf)
 BuildRequires:  pkgconfig(dbus-1)
-Requires:       SDL2_ttf
 
 # The store validator allows libdbus-1.so.3 but not its versioned symbol requirement.
 %global __requires_exclude ^libdbus-1\\.so\\.3\\(LIBDBUS_1_3\\).*$
