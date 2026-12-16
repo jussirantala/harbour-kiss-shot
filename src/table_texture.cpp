@@ -280,8 +280,9 @@ void bakePocket(Canvas &canvas, const Theme &theme, int pocket)
 		const Vec2 radial = p - center;
 		const float r = radial.len();
 		const Vec2 dir = r > 0 ? radial * (1 / r) : Vec2{};
-		// Rails and cushions darken toward the liner; the cloth already has its own roll-off.
-		paint(dst, {0, 0, 0}, 0.60f * (1 - smooth((r - rim) / 0.014f)));
+		// Rails and cushions darken slightly toward the liner; the cloth already has its own roll-off.
+		// Kept light so lit felt and the cushion jaws stay readable next to each hole.
+		paint(dst, {0, 0, 0}, 0.32f * (1 - smooth((r - rim) / 0.020f)));
 		const float coverage = unit((rim - r) * canvas.scale + 0.5f);
 		if (coverage == 0) return;
 
@@ -336,11 +337,14 @@ Vec2 pocketOpeningCenter(int pocket)
 
 SDL_Texture *bakeBallShadowTexture(SDL_Renderer *renderer, int size)
 {
+	// A shadow on lamp-lit red cloth should read as deep reddish-brown, not neutral black: derive
+	// the tint from the cloth constant the same way the cushions do.
+	const Rgb shadow = rgb(shade(kClothColor, 1.0f, 0.34f));
 	std::vector<uint32_t> pixels((size_t)size * size);
 	for (int y = 0; y < size; ++y) {
 		for (int x = 0; x < size; ++x) {
 			const float d = std::hypot(x + 0.5f - size / 2.f, y + 0.5f - size / 2.f) / (size / 2.f);
-			pixels[(size_t)y * size + x] = pixel({0, 0, 0}, 1 - smooth((d - kBallShadowCore) / (1 - kBallShadowCore)));
+			pixels[(size_t)y * size + x] = pixel(shadow, 1 - smooth((d - kBallShadowCore) / (1 - kBallShadowCore)));
 		}
 	}
 	SDL_Texture *texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, size, size);

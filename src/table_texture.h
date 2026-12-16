@@ -16,7 +16,8 @@ Vec2 pocketOpeningCenter(int pocket);
 SDL_Texture *bakeTableTexture(SDL_Renderer *renderer, const Theme &theme, SDL_FPoint origin,
                               float scale, SDL_Rect &destination);
 
-// Black disc, opaque out to kBallShadowCore of its radius and fading to nothing at the edge.
+// Soft disc, opaque out to kBallShadowCore of its radius and fading to nothing at the edge.
+// Tinted deep burgundy from kClothColor so it reads as a shadow on lamp-lit red felt.
 // On success the caller owns the texture.
 constexpr float kBallShadowCore = 0.58f;
 SDL_Texture *bakeBallShadowTexture(SDL_Renderer *renderer, int size);

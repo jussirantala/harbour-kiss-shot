@@ -832,9 +832,9 @@ void App::drawBalls(double now)
 		const Vec2 away = (pos - kTableLamp) * 0.028;
 		const SDL_FPoint s = L_.toScreen(pos + away);
 		const float penumbra = r * 1.75f, contact = r * 1.38f;
-		p.texture(ballShadowTexture_, s.x - penumbra, s.y - penumbra, 2 * penumbra, 2 * penumbra, 0.38f);
+		p.texture(ballShadowTexture_, s.x - penumbra, s.y - penumbra, 2 * penumbra, 2 * penumbra, 0.25f);
 		const SDL_FPoint k = L_.toScreen(pos + away * 0.15);
-		p.texture(ballShadowTexture_, k.x - contact, k.y - contact, 2 * contact, 2 * contact, 0.80f);
+		p.texture(ballShadowTexture_, k.x - contact, k.y - contact, 2 * contact, 2 * contact, 0.70f);
 	}
 	// Balls dropping into a pocket shrink and fade.
 	for (int i = 0; i < kBallCount; ++i) {
@@ -889,7 +889,7 @@ void App::drawEffects(double now)
 		}
 		if (heartTexture_) {
 			const float h = r * k.size * (1.1f + 1.3f * grow);
-			p.texture(heartTexture_, c.x - h / 2, c.y - h / 2, h, h, withAlpha(tint(theme_.pink, 0.2f), (int)(255 * fade)));
+			p.texture(heartTexture_, c.x - h / 2, c.y - h / 2, h, h, withAlpha(tint(theme_.pink, 0.2f), (int)(255 * std::min(1.0f, fade * 1.18f))));
 		}
 	}
 }
@@ -939,11 +939,10 @@ void App::drawGuide()
 	if (hit >= 0 && tHit < tWall) {
 		p.ring(e.x, e.y, L_.px(kBallR), lw, theme_.ghost);
 		const Vec2 n = (game_.phys.balls[hit].pos - end).norm();
-		// A heart where the two balls will kiss.
+		// A small soft glowing dot marks where the balls will kiss (no heart while aiming).
 		const SDL_FPoint kiss = L_.toScreen(end + n * kBallR);
-		const float heart = L_.px(kBallR) * 1.25f;
-		if (heartTexture_) p.texture(heartTexture_, kiss.x - heart / 2, kiss.y - heart / 2, heart, heart, withAlpha(theme_.pink, 240));
-		else p.radialDisc(kiss.x, kiss.y, heart / 2, theme_.pink, withAlpha(theme_.pink, 0));
+		p.radialDisc(kiss.x, kiss.y, L_.px(kBallR) * 0.7f, withAlpha(theme_.pink, 150), withAlpha(theme_.pink, 0));
+		p.circle(kiss.x, kiss.y, std::max(1.5f, L_.u * 0.22f), theme_.pink);
 		const double cut = std::max(0.0, d.dot(n));
 		const SDL_FPoint b0 = L_.toScreen(game_.phys.balls[hit].pos);
 		const SDL_FPoint b1 = L_.toScreen(game_.phys.balls[hit].pos + n * (0.08 + 0.30 * cut));
