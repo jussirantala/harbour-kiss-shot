@@ -141,6 +141,8 @@ void BallSprites::update(const Physics &phys, double dt)
 			continue;
 		}
 		if (!b.onTable) continue;
+		// The highlight leans toward the lamp, so a ball that was moved needs new shading.
+		if ((b.pos - litAt_[i]).len2() > 0.004 * 0.004) dirty_[i] = true;
 		// The ball turns with its own angular velocity. Physics spin frame: rolling gives
 		// omega = (v.y, -v.x, 0) / R, so the sprite axis is (-omega.x, -omega.y, omega.z).
 		const double w = std::sqrt(b.omega.x * b.omega.x + b.omega.y * b.omega.y + b.omega.z * b.omega.z);
@@ -152,7 +154,8 @@ void BallSprites::update(const Physics &phys, double dt)
 	}
 	for (int i = 0; i < kBallCount; ++i) {
 		if (dirty_[i] && tex_[i] && phys.balls[i].onTable) {
-			shade(i, orient_[i], radius_, size_, tex_[i]);
+			litAt_[i] = phys.balls[i].pos;
+			shade(i, orient_[i], Vec2{kTableW / 2, kTableL / 2} - litAt_[i], radius_, size_, tex_[i]);
 			dirty_[i] = false;
 		}
 	}
@@ -172,16 +175,19 @@ SDL_Texture *BallSprites::icon(int ball, int radiusPx)
 		icons_[ball] = SDL_CreateTexture(r_, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, size, size);
 		SDL_SetTextureBlendMode(icons_[ball], SDL_BLENDMODE_BLEND);
 		SDL_SetTextureScaleMode(icons_[ball], SDL_ScaleModeLinear);
-		shade(ball, Mat3{}, radiusPx, size, icons_[ball]);
+		shade(ball, Mat3{}, {}, radiusPx, size, icons_[ball]);
 	}
 	return icons_[ball];
 }
 
-void BallSprites::shade(int ball, const Mat3 &m, int radiusPx, int size, SDL_Texture *t)
+void BallSprites::shade(int ball, const Mat3 &m, Vec2 towardLamp, int radiusPx, int size, SDL_Texture *t)
 {
 	pixels_.assign((size_t)size * size, 0);
 	const double c = size / 2.0, rp = radiusPx;
-	const V3 light = normalize({-0.42, -0.55, 0.72});
+	// A slight top-left bias keeps the centre balls from looking flat under the lamp.
+	const V3 light = normalize({towardLamp.x * 0.85 - 0.14, towardLamp.y * 0.85 - 0.24, 0.80});
+	const double lean = std::max(0.08, std::hypot(light.x, light.y));
+	const double awayX = -light.x / lean, awayY = -light.y / lean;
 	const V3 half = normalize({light.x, light.y, light.z + 1});
 	const SDL_Color base = theme_.balls[ball];
 	// Body-space point for a view-space point on the sphere: transpose(m) * w.
@@ -215,9 +221,13 @@ void BallSprites::shade(int ball, const Mat3 &m, int radiusPx, int size, SDL_Tex
 			const double sxn = d > 0 ? sx / d * dc : 0, syn = d > 0 ? sy / d * dc : 0;
 			const V3 n{sxn, syn, std::sqrt(1 - dc * dc)};
 			const double diffuse = std::max(0.0, dot(n, light));
-			const double spec = std::pow(std::max(0.0, dot(n, half)), 48) * 0.85;
+			const double nh = std::max(0.0, dot(n, half));
+			const double spec = std::pow(nh, 36) * 0.45 + std::pow(nh, 160) * 0.40;  // soft sheen + small glint
 			const double rim = 0.80 + 0.20 * n.z;
-			const double shade = (0.30 + 0.80 * diffuse) * rim;
+			// Ambient occlusion: the edge turned away from the lamp faces the felt and gets darker.
+			const double shaded = n.x * awayX + n.y * awayY;
+			const double occlusion = 1 - 0.42 * std::clamp((shaded - 0.1) / 0.9, 0.0, 1.0) * (1 - n.z);
+			const double shade = (0.25 + 0.86 * diffuse) * rim * occlusion;
 			auto ch = [&](double v) { return (uint32_t)std::clamp(v * shade + 255 * spec, 0.0, 255.0); };
 			const uint32_t a = (uint32_t)(cover * 255 + 0.5);
 			pixels_[(size_t)py * size + px] = (a << 24) | (ch(acc.r) << 16) | (ch(acc.g) << 8) | ch(acc.b);

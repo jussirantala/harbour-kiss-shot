@@ -1016,12 +1016,22 @@ const std::vector<SpinOption> kSpins5 = {{0, 0}, {0, 0.5}, {0, -0.6}, {0.6, 0}, 
 const std::vector<SpinOption> kSpins7 = {{0, 0}, {0, 0.5}, {0, -0.6}, {0.6, 0}, {-0.6, 0}, {0.45, 0.4}, {-0.45, 0.4}};
 const std::vector<SpinOption> kSpins9 = {{0, 0},      {0, 0.5},     {0, -0.6},     {0.6, 0},     {-0.6, 0},
                                          {0.45, 0.4}, {-0.45, 0.4}, {0.45, -0.45}, {-0.45, -0.45}};
+const std::vector<SpinOption> kSpins13 = {{0, 0},        {0, 0.5},      {0, -0.6},      {0.6, 0},     {-0.6, 0},
+                                          {0.45, 0.4},   {-0.45, 0.4},  {0.45, -0.45},  {-0.45, -0.45},
+                                          {0.3, 0.55},   {-0.3, 0.55},  {0.65, -0.2},   {-0.65, -0.2}};
 
 // Planning, for hard and expert: the shot after this one, pots only, and (kPlan2) roughly
 // the one after that.
 const SearchConfig kPlan2{8, false, false, false, 0, {}, false, 0, {0.3, 0.5}, 0, {}, {}, 1, 2, 2, 0, 0, nullptr};
 const SearchConfig kPlan{14,           false, false, false, 0, {}, false, 0, {0.3, 0.5}, 4, {0.22, 0.35, 0.5, 0.7},
                                kSpins5, 2, 4, 4, 2, 1, &kPlan2};
+
+// Planning for ultra: one level deeper than expert's kPlan chain and a little wider.
+const SearchConfig kPlan3{6, false, false, false, 0, {}, false, 0, {0.3, 0.5}, 0, {}, {}, 1, 2, 2, 0, 0, nullptr};
+const SearchConfig kUltraPlan2{10,      false, false, false, 0, {}, false, 0, {0.3, 0.5}, 3, {0.25, 0.45, 0.7},
+                               kSpins3, 1,     3,     3,     2, 1,  &kPlan3};
+const SearchConfig kUltraPlan{18,      false, false, false, 0, {}, false, 0, {0.3, 0.5}, 6, {0.22, 0.35, 0.5, 0.7},
+                              kSpins5, 2,     6,     5,     3, 2,  &kUltraPlan2};
 
 const SearchConfig kEasy{10, false, false, false, 1, {0.3}, false, 0, {0.4}, 0, {}, {}, 1, 3, 2, 0, 0, nullptr};
 const SearchConfig kNormal{20,      false, false, true, 5, {0.15, 0.6}, true, 4, {0.3, 0.5}, 5, {0.25, 0.4, 0.6},
@@ -1030,6 +1040,8 @@ const SearchConfig kHard{40, true, true, true, 9, {0.1, 0.4, 1.0}, true, 12, {0.
                          {0.22, 0.32, 0.45, 0.6, 0.75, 0.9}, kSpins9, 2, 48, 16, 16, 8, &kPlan};
 const SearchConfig kExpert{48, true, true, true, 9, {0.1, 0.4, 1.0}, true, 16, {0.3, 0.5}, 16,
                            {0.22, 0.32, 0.45, 0.6, 0.75, 0.9}, kSpins9, 2, 64, 20, 24, 12, &kPlan};
+const SearchConfig kUltra{64, true, true, true, 9, {0.1, 0.4, 1.0}, true, 24, {0.3, 0.5}, 24,
+                          {0.22, 0.3, 0.4, 0.5, 0.62, 0.75, 0.9}, kSpins13, 3, 96, 28, 32, 16, &kUltraPlan};
 
 const LevelPlan &levelPlan(int level)
 {
@@ -1038,6 +1050,7 @@ const LevelPlan &levelPlan(int level)
 		{0.45, 1800, {{0.45 * kDeg, 0.84, 0.5}, {0.25 * kDeg, 0.88, 0.55}, {0.45 * kDeg, 0.03, 0.05, 1}}, &kNormal},
 		{0.12, 9000, {{0.15 * kDeg, 0.90, 0.6}, {0.20 * kDeg, 0.90, 0.6}, {0.15 * kDeg, 0.025, 0.04, 5}}, &kHard},
 		{0.0, 18500, {{0.10 * kDeg, 0.92, 0.6}, {0.15 * kDeg, 0.90, 0.6}, {0.1 * kDeg, 0.02, 0.03, 5}}, &kExpert},
+		{0.0, 40000, {{0.05 * kDeg, 0.95, 0.65}, {0.12 * kDeg, 0.91, 0.6}, {0.06 * kDeg, 0.015, 0.025, 6}}, &kUltra},
 	};
 	return plans[level];
 }

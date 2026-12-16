@@ -2,8 +2,11 @@
 
 #include "font.h"
 
+#include <SDL2/SDL_ttf.h>
+
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 namespace ks {
 
@@ -20,7 +23,43 @@ SDL_Vertex vert(float x, float y, SDL_Color c, float u = 0, float v = 0) { retur
 
 int segmentsFor(float radius) { return std::clamp((int)(radius * 0.9f), 16, 96); }
 
+constexpr const char *kFontPath = "/usr/share/fonts/sail-sans-pro/SailSansPro-Light.ttf";
+// Capitals of the system font over the 7 px of the pixel font: it is narrower and lighter,
+// so it is drawn a little taller in the same boxes.
+constexpr float kCapScale = 1.18f;
+// The game draws a few dozen strings; the power percentage is what can fill this.
+constexpr size_t kTextTextures = 192;
+
+int capHeight(TTF_Font *font)
+{
+	int maxY = 0;
+	return TTF_GlyphMetrics32(font, 'H', nullptr, nullptr, nullptr, &maxY, nullptr) == 0 ? maxY : 0;
+}
+
 } // namespace
+
+Painter::Painter(SDL_Renderer *r) : r_(r)
+{
+	if (TTF_Init() != 0) {
+		std::fprintf(stderr, "[kiss-shot] TTF_Init failed (%s), using the pixel font\n", TTF_GetError());
+		return;
+	}
+	ttf_ = true;
+	constexpr int probe = 100;
+	if (TTF_Font *font = TTF_OpenFont(kFontPath, probe)) {
+		capRatio_ = capHeight(font) / float(probe);
+		TTF_CloseFont(font);
+	}
+	if (capRatio_ <= 0)
+		std::fprintf(stderr, "[kiss-shot] font %s failed (%s), using the pixel font\n", kFontPath, TTF_GetError());
+}
+
+Painter::~Painter()
+{
+	for (TextTexture &t : texts_) SDL_DestroyTexture(t.texture);
+	for (SizedFont &f : fonts_) TTF_CloseFont(f.font);
+	if (ttf_) TTF_Quit();
+}
 
 void Painter::flush(SDL_Texture *t)
 {
@@ -175,19 +214,100 @@ void Painter::texture(SDL_Texture *t, float x, float y, float w, float h, float 
 	flush(t);
 }
 
-float Painter::textWidth(const std::string &s, float px) const
+void Painter::texture(SDL_Texture *t, float x, float y, float w, float h, SDL_Color tint)
 {
-	return s.empty() ? 0 : (6.f * s.size() - 1.f) * px;
+	v_.push_back(vert(x, y, tint, 0, 0));
+	v_.push_back(vert(x + w, y, tint, 1, 0));
+	v_.push_back(vert(x + w, y + h, tint, 1, 1));
+	v_.push_back(vert(x, y + h, tint, 0, 1));
+	i_.insert(i_.end(), {0, 1, 2, 0, 2, 3});
+	flush(t);
 }
 
-void Painter::text(const std::string &s, float x, float y, float px, SDL_Color c, Align align)
+// Null when the pixel font has to do.
+const Painter::SizedFont *Painter::fontFor(float px)
 {
-	const float w = textWidth(s, px);
+	if (capRatio_ <= 0) return nullptr;
+	const int size = std::max(6, (int)std::lround(7 * px * kCapScale / capRatio_));
+	for (const SizedFont &f : fonts_)
+		if (f.size == size) return &f;
+	TTF_Font *font = TTF_OpenFont(kFontPath, size);
+	if (!font) return nullptr;
+	fonts_.push_back({size, font, TTF_FontAscent(font) - capHeight(font) / 2});
+	return &fonts_.back();
+}
+
+// Rendered once and kept; the least recently drawn string makes room when the cache is full.
+const Painter::TextTexture *Painter::textTexture(const SizedFont &font, std::string_view s)
+{
+	for (TextTexture &t : texts_) {
+		if (t.size != font.size || t.s != s) continue;
+		t.lastUse = ++useCounter_;
+		return &t;
+	}
+	scratch_.assign(s);
+	SDL_Surface *surface = TTF_RenderUTF8_Blended(font.font, scratch_.c_str(), {255, 255, 255, 255});
+	if (!surface) return nullptr;
+	SDL_Texture *texture = SDL_CreateTextureFromSurface(r_, surface);
+	const int w = surface->w, h = surface->h;
+	SDL_FreeSurface(surface);
+	if (!texture) return nullptr;
+	SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND);
+	TextTexture *slot = nullptr;
+	if (texts_.size() < kTextTextures) {
+		slot = &texts_.emplace_back();
+	} else {
+		slot = &*std::min_element(texts_.begin(), texts_.end(),
+		                          [](const TextTexture &a, const TextTexture &b) { return a.lastUse < b.lastUse; });
+		SDL_DestroyTexture(slot->texture);
+	}
+	slot->size = font.size;
+	slot->s.assign(s);
+	slot->texture = texture;
+	slot->w = w;
+	slot->h = h;
+	slot->lastUse = ++useCounter_;
+	return slot;
+}
+
+float Painter::textWidth(std::string_view s, float px)
+{
+	if (s.empty()) return 0;
+	if (const SizedFont *font = fontFor(px)) {
+		int w = 0;
+		scratch_.assign(s);
+		if (TTF_SizeUTF8(font->font, scratch_.c_str(), &w, nullptr) == 0) return (float)w;
+	}
+	return (6.f * s.size() - 1.f) * px;
+}
+
+void Painter::text(std::string_view s, float x, float y, float px, SDL_Color c, Align align)
+{
+	if (s.empty() || c.a == 0) return;
+	const SizedFont *font = fontFor(px);
+	const TextTexture *t = font ? textTexture(*font, s) : nullptr;
+	if (!t) {
+		pixelText(s, x, y, px, c, align);
+		return;
+	}
+	if (align == Align::Center) x -= t->w / 2.f;
+	if (align == Align::Right) x -= t->w;
+	// The capitals sit centred on the pixel font's 7 px line.
+	const SDL_Rect dst = {(int)std::lround(x), (int)std::lround(y + 3.5f * px - font->capMiddle), t->w, t->h};
+	SDL_SetTextureColorMod(t->texture, c.r, c.g, c.b);
+	SDL_SetTextureAlphaMod(t->texture, c.a);
+	SDL_RenderCopy(r_, t->texture, nullptr, &dst);
+}
+
+void Painter::pixelText(std::string_view s, float x, float y, float px, SDL_Color c, Align align)
+{
+	const float w = (6.f * s.size() - 1.f) * px;
 	if (align == Align::Center) x -= w / 2;
 	if (align == Align::Right) x -= w;
 	x = std::round(x);
 	y = std::round(y);
-	std::vector<SDL_FRect> rects;
+	std::vector<SDL_FRect> &rects = pixelRects_;
+	rects.clear();
 	for (size_t k = 0; k < s.size(); ++k) {
 		const uint8_t *g = glyph5x7(s[k]);
 		const float gx = x + k * 6 * px;
@@ -201,30 +321,30 @@ void Painter::text(const std::string &s, float x, float y, float px, SDL_Color c
 	if (!rects.empty()) SDL_RenderFillRectsF(r_, rects.data(), (int)rects.size());
 }
 
-float Painter::textWrapped(const std::string &s, float x, float y, float px, float maxWidth, SDL_Color c, Align align)
+float Painter::textWrapped(std::string_view s, float x, float y, float px, float maxWidth, SDL_Color c, Align align)
 {
-	std::vector<std::string> lines;
-	std::string line, word;
-	auto flushWord = [&]() {
-		if (word.empty()) return;
-		const std::string candidate = line.empty() ? word : line + " " + word;
-		if (!line.empty() && textWidth(candidate, px) > maxWidth) {
-			lines.push_back(line);
-			line = word;
-		} else {
-			line = candidate;
-		}
-		word.clear();
-	};
-	for (char ch : s) {
-		if (ch == ' ') flushWord();
-		else word += ch;
-	}
-	flushWord();
-	if (!line.empty()) lines.push_back(line);
 	const float lineH = 10 * px;
-	for (size_t k = 0; k < lines.size(); ++k) text(lines[k], x, y + k * lineH, px, c, align);
-	return lines.empty() ? 0 : lines.size() * lineH - 3 * px;
+	int lines = 0;
+	size_t pos = 0;
+	while (true) {
+		while (pos < s.size() && s[pos] == ' ') ++pos;
+		if (pos >= s.size()) break;
+		// Take words while the line still fits; the first word always goes in.
+		size_t lineEnd = pos, scan = pos;
+		while (scan < s.size()) {
+			if (s[scan] == ' ') {
+				++scan;
+				continue;
+			}
+			const size_t wordEnd = std::min(s.find(' ', scan), s.size());
+			if (lineEnd != pos && textWidth(s.substr(pos, wordEnd - pos), px) > maxWidth) break;
+			lineEnd = scan = wordEnd;
+		}
+		text(s.substr(pos, lineEnd - pos), x, y + lines * lineH, px, c, align);
+		++lines;
+		pos = lineEnd;
+	}
+	return lines == 0 ? 0 : lines * lineH - 3 * px;
 }
 
 } // namespace ks

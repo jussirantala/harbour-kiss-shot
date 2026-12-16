@@ -10,8 +10,8 @@
 
 namespace ks {
 
-// chooseShot() levels: 0 easy, 1 normal, 2 hard, 3 expert.
-constexpr int kBotLevels = 4;
+// chooseShot() levels: 0 easy, 1 normal, 2 hard, 3 expert, 4 ultra.
+constexpr int kBotLevels = 5;
 
 struct BotOptions {
 	// Search threads, the calling one included. 0 picks the default: one fewer than the
@@ -31,7 +31,9 @@ struct BotOptions {
 //   normal  pots with spin, safeties and kicks, rated over a handful of noisy executions;
 //   hard    adds banks and combinations, plans the next two shots of its run, thinks at
 //           most 10 s;
-//   expert  the same but wider and over more executions, no aim error, at most 20 s.
+//   expert  the same but wider and over more executions, no aim error, at most 20 s;
+//   ultra   wider search, more noisy executions per candidate, plans one shot further,
+//           at most 40 s.
 // On the phone easy answers at once and normal within 2 s. A deadline is only a safety net:
 // the search does a fixed amount of work, so with the same `seed` the answer is repeatable
 // and does not depend on the number of threads (unless the deadline cuts the search short,

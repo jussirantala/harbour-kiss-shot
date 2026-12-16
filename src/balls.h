@@ -45,11 +45,13 @@ private:
 	std::array<Mat3, kBallCount> orient_{};
 	std::array<bool, kBallCount> dirty_{};
 	std::array<bool, kBallCount> known_{};
+	std::array<Vec2, kBallCount> litAt_{};  // where each ball stood when it was last shaded
 	int iconRadius_ = 0;
 	std::array<SDL_Texture *, kBallCount> icons_{};
 	std::vector<uint32_t> pixels_;
 
-	void shade(int ball, const Mat3 &m, int radiusPx, int size, SDL_Texture *t);
+	// `towardLamp` is the offset from the ball to the point under the lamp, in metres.
+	void shade(int ball, const Mat3 &m, Vec2 towardLamp, int radiusPx, int size, SDL_Texture *t);
 	void freeTextures();
 };
 

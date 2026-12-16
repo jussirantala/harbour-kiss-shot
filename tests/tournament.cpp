@@ -37,7 +37,7 @@ struct Player {
 
 bool parsePlayer(const std::string &s, Player &p)
 {
-	static const char *names[kBotLevels] = {"easy", "normal", "hard", "expert"};
+	static const char *names[kBotLevels] = {"easy", "normal", "hard", "expert", "ultra"};
 	const bool v1 = s.rfind("v1-", 0) == 0;
 	const std::string base = v1 ? s.substr(3) : s;
 	for (int i = 0; i < (v1 ? 3 : kBotLevels); ++i) {

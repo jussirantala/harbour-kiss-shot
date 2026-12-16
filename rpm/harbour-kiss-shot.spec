@@ -1,12 +1,14 @@
 Name:           harbour-kiss-shot
-Version:        0.1.2
+Version:        0.1.4
 Release:        1
 Summary:        8-ball pool against a friend or the computer
 URL:            https://github.com/jussirantala/harbour-kiss-shot
 License:        LicenseRef-PolyForm-Noncommercial-1.0.0
 BuildRequires:  cmake
 BuildRequires:  pkgconfig(sdl2)
+BuildRequires:  pkgconfig(SDL2_ttf)
 BuildRequires:  pkgconfig(dbus-1)
+Requires:       SDL2_ttf
 
 # The store validator allows libdbus-1.so.3 but not its versioned symbol requirement.
 %global __requires_exclude ^libdbus-1\\.so\\.3\\(LIBDBUS_1_3\\).*$

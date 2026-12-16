@@ -17,13 +17,15 @@ target_link_libraries(kscore PUBLIC Threads::Threads)
 
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(SDL2 REQUIRED IMPORTED_TARGET sdl2)
+# Text in the system font.
+pkg_check_modules(SDL2_TTF REQUIRED IMPORTED_TARGET SDL2_ttf)
 # The system D-Bus tells the game when the screen blanks or locks; optional.
 pkg_check_modules(DBUS IMPORTED_TARGET dbus-1)
 
 add_executable(harbour-kiss-shot
-  src/main.cpp src/painter.cpp src/balls.cpp src/audio.cpp src/mce.cpp)
+  src/main.cpp src/painter.cpp src/balls.cpp src/audio.cpp src/mce.cpp src/table_texture.cpp)
 find_package(Threads REQUIRED)
-target_link_libraries(harbour-kiss-shot PRIVATE kscore PkgConfig::SDL2 Threads::Threads)
+target_link_libraries(harbour-kiss-shot PRIVATE kscore PkgConfig::SDL2 PkgConfig::SDL2_TTF Threads::Threads)
 target_compile_options(harbour-kiss-shot PRIVATE -Wall -Wextra)
 if(DBUS_FOUND)
   target_compile_definitions(harbour-kiss-shot PRIVATE KS_HAVE_DBUS)

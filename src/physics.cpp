@@ -1,7 +1,9 @@
 #include "physics.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
+#include <cstdint>
 
 namespace ks {
 
@@ -227,31 +229,34 @@ void Physics::step(std::vector<PhysicsEvent> &events)
 {
 	const double dt = kStep;
 	const TableGeometry &g = tableGeometry();
-	// Balls that travel or slide this step; resting ones skip the pair, cushion and pocket tests
-	// unless something hits or pushes them.
-	std::array<bool, kBallCount> active{};
+	// Balls that travel or slide this step, and those on the table, as bit masks (bit i = ball i).
+	// Resting balls skip the pair, cushion and pocket tests unless something hits or pushes them.
+	uint32_t active = 0, onTable = 0;
 
 	for (int i = 0; i < kBallCount; ++i) {
 		Ball &b = balls[i];
 		if (!b.onTable) continue;
+		onTable |= 1u << i;
 		if (b.omega.z != 0) {
 			const double dw = 2.5 * kSpinFriction * kGravity / kBallR * dt;
 			b.omega.z = std::fabs(b.omega.z) <= dw ? 0 : b.omega.z - std::copysign(dw, b.omega.z);
 		}
 		if (b.vel.x == 0 && b.vel.y == 0 && b.omega.x == 0 && b.omega.y == 0) continue;
-		active[i] = true;
+		active |= 1u << i;
 		moveOnCloth(b, dt);
 	}
 
-	// Ball against ball.
+	// Ball against ball, pairs in index order. A pair needs one moving ball; a resting ball i
+	// that gets hit starts moving and from then on is tested against every later ball.
 	const double minDist = 2 * kBallR;
 	for (int i = 0; i < kBallCount; ++i) {
+		if (!(onTable >> i & 1)) continue;
 		Ball &a = balls[i];
-		if (!a.onTable) continue;
-		for (int j = i + 1; j < kBallCount; ++j) {
-			if (!active[i] && !active[j]) continue;
+		uint32_t partners = ((active >> i & 1) ? onTable : active) & ~((2u << i) - 1);
+		while (partners) {
+			const int j = std::countr_zero(partners);
+			partners &= partners - 1;
 			Ball &b = balls[j];
-			if (!b.onTable) continue;
 			const Vec2 d = b.pos - a.pos;
 			const double dist2 = d.len2();
 			if (dist2 >= minDist * minDist || dist2 <= 1e-18) continue;
@@ -265,14 +270,15 @@ void Physics::step(std::vector<PhysicsEvent> &events)
 			const double push = (minDist - dist) * 0.5;
 			a.pos -= n * push;
 			b.pos += n * push;
-			active[i] = active[j] = true;
+			active |= (1u << i) | (1u << j);
+			partners = onTable & ~((2u << j) - 1);
 		}
 	}
 
 	// Cushions, then pockets.
 	for (int i = 0; i < kBallCount; ++i) {
 		Ball &b = balls[i];
-		if (!b.onTable || !active[i]) continue;
+		if (!(active >> i & 1)) continue;
 		if (b.pos.x < kEdgeBand || b.pos.x > kTableW - kEdgeBand || b.pos.y < kEdgeBand ||
 		    b.pos.y > kTableL - kEdgeBand) {
 			for (const Segment &s : g.segments) {

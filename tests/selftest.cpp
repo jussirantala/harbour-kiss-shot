@@ -532,7 +532,7 @@ static void testBot()
 		      "level %d: only %d of %d games finished in %d shots", r->level, r->finished, r->games,
 		      shotCap);
 	// Thinking runs off the render thread; these are the waits a player sees on the phone.
-	const double limitMs[kBotLevels] = {1500, 2000, 10000, 20000};
+	const double limitMs[kBotLevels] = {1500, 2000, 10000, 20000, 42000};
 	for (const BotRun *r : {&easy, &normal, &hard, &expert})
 		CHECK(r->thinkMax < limitMs[r->level], "level %d thought for %.0f ms (limit %.0f)", r->level, r->thinkMax,
 		      limitMs[r->level]);
@@ -762,9 +762,36 @@ static void testBotStrategy()
 	}
 }
 
+// `ks-selftest bench [threads]`: times the expert search on a mid-game table. Not a check.
+static int benchBot(int threads)
+{
+	Game g;
+	g.newGame(11);
+	for (int n = 0; n < 6 && !g.over; ++n) {
+		std::vector<PhysicsEvent> ev;
+		g.takeShot(chooseShot(g, 0, 100 + n));
+		g.finishShot(ev);
+	}
+	for (int b : {3, 5, 10, 12, 14}) g.phys.balls[b].onTable = false;
+	int onTable = 0;
+	for (const Ball &b : g.phys.balls) onTable += b.onTable;
+	BotOptions o;
+	o.deadline = false;
+	o.threads = threads;
+	long n = 0;
+	o.simulations = &n;
+	const auto t0 = std::chrono::steady_clock::now();
+	const Shot s = chooseShot(g, 3, 42, nullptr, o);
+	const double sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+	std::printf("%d balls, %ld simulations in %.3f s = %.0f sims/s (threads %d)\n  %s\n", onTable, n, sec, n / sec,
+	            threads, s.serialize().c_str());
+	return 0;
+}
+
 // `ks-selftest quick` skips the slow fuzz and bot-vs-bot runs.
 int main(int argc, char **argv)
 {
+	if (argc > 1 && std::string(argv[1]) == "bench") return benchBot(argc > 2 ? std::atoi(argv[2]) : 0);
 	const bool quick = argc > 1 && std::string(argv[1]) == "quick";
 	testBreak();
 	testRoundTrips();
