@@ -9,7 +9,7 @@
 #include <string_view>
 #include <vector>
 
-struct _TTF_Font;
+#include <SDL2/SDL_ttf.h>
 
 namespace ks {
 
@@ -53,7 +53,7 @@ private:
 	// The system font opened at one size.
 	struct SizedFont {
 		int size;
-		_TTF_Font *font;
+		TTF_Font *font;
 		int capMiddle;  // from the top of a rendered line to the middle of its capitals, pixels
 	};
 	// One rendered string, white, tinted when drawn.
