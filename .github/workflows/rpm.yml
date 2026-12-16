@@ -17,7 +17,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libsdl2-dev cmake ninja-build
+          sudo apt-get install -y libsdl2-dev libsdl2-ttf-dev cmake ninja-build
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DKS_SELFTEST=ON
       - name: Build
