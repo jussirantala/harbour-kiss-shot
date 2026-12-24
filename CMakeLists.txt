@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(harbour-kiss-shot VERSION 0.1.0 LANGUAGES CXX)
+project(harbour-kiss-shot VERSION 0.1.4 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -24,7 +24,6 @@ pkg_check_modules(DBUS IMPORTED_TARGET dbus-1)
 
 add_executable(harbour-kiss-shot
   src/main.cpp src/painter.cpp src/balls.cpp src/audio.cpp src/mce.cpp src/table_texture.cpp)
-find_package(Threads REQUIRED)
 target_link_libraries(harbour-kiss-shot PRIVATE kscore PkgConfig::SDL2 PkgConfig::SDL2_TTF Threads::Threads)
 target_compile_options(harbour-kiss-shot PRIVATE -Wall -Wextra)
 if(DBUS_FOUND)

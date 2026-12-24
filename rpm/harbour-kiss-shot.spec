@@ -14,7 +14,8 @@ BuildRequires:  pkgconfig(dbus-1)
 
 %description
 Kiss Shot is an 8-ball pool game for Sailfish OS: two players on one phone, or
-one player against the computer (easy, normal, hard or expert). It is written
+one player against the computer (easy, normal, hard, expert or ultra), or watch
+the computer play itself. It is written
 in C++20 on plain SDL2 with OpenGL ES, with our own physics; the sound effects
 are recordings of real billiard balls (see /usr/share/harbour-kiss-shot/sounds/CREDITS.txt).
 
