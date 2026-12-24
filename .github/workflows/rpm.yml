@@ -22,7 +22,7 @@ jobs:
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DKS_SELFTEST=ON
       - name: Build
         run: cmake --build build
-      - name: Run selftest (slow, ~1.5 min on a phone)
+      - name: Run selftest (slow)
         run: ./build/ks-selftest
 
   rpm:

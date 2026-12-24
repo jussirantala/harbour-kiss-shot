@@ -20,7 +20,7 @@ Run `rpm --eval '%{_arch}'` on the phone if you're unsure which one to pick. Rel
 ## Build on the phone
 
 For the Ninja build below, you'll need a C++20 compiler, CMake 3.16 or newer, Ninja, `pkg-config`,
-and the SDL2 development package (`SDL2-devel` on Sailfish OS). CMake also uses `dbus-1` if
+and the SDL2 and SDL2_ttf development packages (`SDL2-devel` and `SDL2_ttf-devel` on Sailfish OS). CMake also uses `dbus-1` if
 available to detect screen blanking and locking; the RPM spec requires it (`dbus-devel`).
 Building the RPM also requires `rpmbuild`.
 
