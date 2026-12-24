@@ -42,6 +42,7 @@ bool MceWatch::init()
 
 	dbus_bus_add_match(conn,
 	                   "type='signal',interface='com.nokia.mce.signal',member='display_status_ind'", &err);
+	dbus_error_free(&err);
 	dbus_bus_add_match(conn, "type='signal',interface='com.nokia.mce.signal',member='tklock_mode_ind'", &err);
 	dbus_error_free(&err);
 	dbus_connection_flush(conn);

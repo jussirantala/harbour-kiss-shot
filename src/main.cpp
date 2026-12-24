@@ -185,6 +185,7 @@ private:
 	int botLevel_ = 0;
 	Screen screen_ = Screen::Opponents;
 	std::array<SDL_FRect, kBotLevels> menuBtn_{};  // the opponent screen uses the first three
+	SDL_FRect menuBack_{};                         // BACK on the level screen
 	// The cue tip offset the human sets in the spin control (same meaning as Shot::spinX/Y).
 	double spinX_ = 0, spinY_ = 0;
 	double lastSpinTap_ = -100;
@@ -230,6 +231,7 @@ private:
 	void fingerUp();
 	void shoot();
 	void advance(double dt);
+	void cancelDrag() { drag_ = Drag::None; power_ = 0; }
 	void playEvents(size_t from);
 	void kissSpark(const PhysicsEvent &e);
 
@@ -507,6 +509,7 @@ void App::handleEvent(const SDL_Event &e)
 		case SDL_WINDOWEVENT_MINIMIZED:
 		case SDL_WINDOWEVENT_HIDDEN:
 			paused_ = true;
+			cancelDrag();
 			break;
 		case SDL_WINDOWEVENT_FOCUS_GAINED:
 		case SDL_WINDOWEVENT_RESTORED:
@@ -557,6 +560,10 @@ void App::menuTap(float x, float y)
 			mode_ = Mode::ComputerVsComputer;
 			screen_ = Screen::Difficulty;
 		}
+		return;
+	}
+	if (inside(menuBack_, x, y)) {
+		screen_ = Screen::Opponents;
 		return;
 	}
 	for (int i = 0; i < kBotLevels; ++i) {
@@ -787,8 +794,8 @@ void App::kissSpark(const PhysicsEvent &e)
 
 void App::advance(double dt)
 {
-	if (!game_.shotInProgress()) return;
-	accum_ += std::min(dt, 0.05);
+	if ((screen_ != Screen::Play && screen_ != Screen::Spin) || !game_.shotInProgress()) return;
+	accum_ +=  std::min(dt, 0.05);
 	const size_t from = events_.size();
 	while (accum_ >= Physics::kStep && game_.shotInProgress()) {
 		const size_t stepFrom = events_.size();
@@ -1064,6 +1071,7 @@ void App::drawMenu()
 		menuBtn_[1] = {bx, 54.0f * u, bw, bh};
 		menuBtn_[2] = {bx, 66.0f * u, bw, bh};
 		menuBtn_[3] = {};
+		menuBack_ = {};
 		menuButton(menuBtn_[0], "TWO PLAYERS");
 		menuButton(menuBtn_[1], "VS COMPUTER");
 		menuButton(menuBtn_[2], "COMPUTER VS COMPUTER");
@@ -1075,6 +1083,8 @@ void App::drawMenu()
 		menuBtn_[i] = {bx, (42.0f + 12.0f * i) * u, bw, bh};
 		menuButton(menuBtn_[i], kLevelName[i]);
 	}
+	menuBack_ = {bx, 106.0f * u, bw, bh};
+	menuButton(menuBack_, "BACK");
 }
 
 void App::menuButton(const SDL_FRect &b, const char *label)
@@ -1299,6 +1309,8 @@ void App::loop()
 					std::fprintf(stderr, "[kiss-shot] pause discarded an unfinished bot think\n");
 				}
 			}
+			// The finger-up may never arrive while paused; a stale drag would shoot on the next touch.
+			cancelDrag();
 			audio_.setPaused(true);
 			std::fprintf(stderr, "[kiss-shot] paused (sdl %d, screen hidden %d)\n", (int)paused_,
 			             (int)mce_.screenHidden());
