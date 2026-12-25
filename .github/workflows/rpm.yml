@@ -33,13 +33,15 @@ jobs:
       matrix:
         arch: [aarch64, armv7hl, i486]
     env:
-      SFOS_RELEASE: 5.2.0.15
+      SFOS_RELEASE: 4.6.0.13
     steps:
       - uses: actions/checkout@v4
       # Runs `mb2 -t SailfishOS-<release>-<arch> build` inside
-      # coderus/sailfishos-platform-sdk-<arch>:<release> (branch sfos5 is for releases >= 5.0.0).
+      # coderus/sailfishos-platform-sdk-<arch>:<release>. The oldest SDK that builds the game is used
+      # on purpose: the RPMs then need only the glibc 2.30 / GCC 10 runtime of Sailfish OS 4.6
+      # instead of the 5.x one, so they install on older releases too.
       - name: Build RPM in Sailfish OS SDK
-        uses: CODeRUS/github-sfos-build@sfos5
+        uses: CODeRUS/github-sfos-build@master
         with:
           release: ${{ env.SFOS_RELEASE }}
           arch: ${{ matrix.arch }}
