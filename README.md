@@ -17,6 +17,10 @@ Download the RPM for your device from [GitHub Releases](https://github.com/jussi
 Run `rpm --eval '%{_arch}'` on the phone if you're unsure which one to pick. Releases include
 `aarch64`, `armv7hl`, and `i486` packages. Open the downloaded RPM in the file manager to install it.
 
+The packages are built against the Sailfish SDK 4.6.0.13 (glibc 2.30, GCC 10), so their library
+requirements are met by Sailfish OS 4.4 (the oldest release checked) and newer. They have been
+device-tested on Sailfish OS 5.2 only.
+
 ## Build on the phone
 
 For the Ninja build below, you'll need a C++20 compiler, CMake 3.16 or newer, Ninja, `pkg-config`,
